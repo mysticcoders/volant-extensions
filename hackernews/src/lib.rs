@@ -5,12 +5,9 @@
 //! opened stories show as read; all of it is saved on this Mac through Volant's extension storage.
 //! Its preferences (Volant 0.3.22 and later) set how many stories to fetch, a minimum score, and whether
 //! rows show their points, comments and site; the defaults match earlier versions exactly.
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use volant_extension_kit::reader::{handle_change, State, Story};
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-use volant_extension_kit::{age, domain, encode_query, is_web_link, volant_extension_output, Item, Preferences, Reply, Request, DISCUSSION_TITLE};
+use volant_extension_kit::{age, domain, encode_query, is_web_link, volant_extension, Badge, Item, Reply, Request, DISCUSSION_TITLE};
 
 const API: &str = "https://hn.algolia.com/api/v1/";
 const FIELDS: &str = "attributesToRetrieve=title,url,points,num_comments,author,created_at_i,objectID&attributesToHighlight=none&hitsPerPage=";
@@ -28,6 +25,9 @@ const SEPARATOR: &str = " · ";
 const POINTS: &str = "points";
 const COMMENTS: &str = "comments";
 const SITE: &str = "site";
+const LIMIT: &str = "limit";
+const MINIMUM_POINTS: &str = "minimumPoints";
+const SHOW_BADGES: &str = "showBadges";
 
 /// HN's own pages: the query words or dropdown filter ids that pick each one, its Algolia endpoint
 /// and tag, and whether it is limited to the last few days so popular posts rank first.
@@ -40,15 +40,6 @@ const PAGES: &[(&[&str], &str, bool)] = &[
 
 #[derive(Deserialize)]
 struct Page { hits: Vec<Hit> }
-
-/// A row badge: a symbol Volant draws and a short text, shown at the row's end. Volant versions
-/// without badges ignore them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { symbol: &'static str, text: String }
-
-impl Badge {
-    fn new(symbol: &'static str, text: String) -> Badge { Badge { symbol, text } }
-}
 
 #[derive(Deserialize)]
 struct Hit {
@@ -100,29 +91,30 @@ fn handle(request: &Request) -> Result<Reply, String> {
     if let Some(change) = handle_change(request, key_of, story_domain) {
         return change;
     }
+    let preferences = &request.preferences;
     if request.is_plan() {
-        let filter = FILTER.with(|filter| filter.borrow().clone());
-        let limit = PREFERENCES.with(|p| p.borrow().number("limit", DEFAULT_LIMIT as f64)) as usize;
-        return Ok(Reply::Fetch(vec![url_for(&request.query, filter.as_deref(), request.now, limit)]));
+        let limit = preferences.number(LIMIT, DEFAULT_LIMIT as f64) as usize;
+        return Ok(Reply::fetch(vec![url_for(&request.query, request.filter(), request.now, limit)]));
     }
     let response = request.responses.first().ok_or(NOTHING)?;
     if response.status != 200 {
         return Err(unavailable(response.status));
     }
     let page: Page = serde_json::from_str(&response.body).map_err(|_| UNREADABLE.to_string())?;
-    let minimum = PREFERENCES.with(|p| p.borrow().number("minimumPoints", 0.0)) as i64;
+    let minimum = preferences.number(MINIMUM_POINTS, 0.0) as i64;
+    let show_badges = preferences.bool(SHOW_BADGES, true);
     let hits = page.hits.into_iter().filter(|hit| minimum <= 0 || hit.points.unwrap_or(0) >= minimum);
-    let stories = hits.filter_map(|hit| item(hit, request.now)).filter_map(|item| {
+    let stories = hits.filter_map(|hit| item(hit, request.now, show_badges)).filter_map(|item| {
         let key = item.secondary_url.as_deref().and_then(key_of)?;
         Some(Story { key, domain: item.url.as_deref().and_then(story_domain), item })
     }).collect();
-    Ok(Reply::Items(State::load(request).arrange(stories)))
+    Ok(Reply::items(State::load(request).arrange(stories)))
 }
 
 /// One row for a story: its age and author as the subtitle, and its points, comments and the site it
-/// links to as badges. Hits without a title or with a non-numeric ID are skipped, since the ID goes
-/// into the discussion link.
-fn item(hit: Hit, now: i64) -> Option<Item> {
+/// links to as badges unless the owner turned them off. Hits without a title or with a non-numeric ID
+/// are skipped, since the ID goes into the discussion link.
+fn item(hit: Hit, now: i64, show_badges: bool) -> Option<Item> {
     let title = hit.title.filter(|t| !t.trim().is_empty())?;
     if hit.id.is_empty() || !hit.id.bytes().all(|b| b.is_ascii_digit()) { return None; }
     let discussion = format!("{DISCUSSION}{}", hit.id);
@@ -131,64 +123,36 @@ fn item(hit: Hit, now: i64) -> Option<Item> {
     if let Some(created) = hit.created_at_i { details.push(age(now, created)); }
     if let Some(author) = hit.author { details.push(format!("by {author}")); }
     let mut badges = Vec::new();
-    if let Some(points) = hit.points { badges.push(Badge::new(POINTS, points.to_string())); }
-    if let Some(comments) = hit.num_comments { badges.push(Badge::new(COMMENTS, comments.to_string())); }
-    badges.push(Badge::new(SITE, link.as_deref().and_then(domain).unwrap_or_else(|| SITE_HOST.to_string())));
-    BADGES.with(|all| all.borrow_mut().insert(discussion.clone(), badges));
+    if show_badges {
+        if let Some(points) = hit.points { badges.push(Badge::new(POINTS, points.to_string())); }
+        if let Some(comments) = hit.num_comments { badges.push(Badge::new(COMMENTS, comments.to_string())); }
+        badges.push(Badge::new(SITE, link.as_deref().and_then(domain).unwrap_or_else(|| SITE_HOST.to_string())));
+    }
     Some(Item {
         title,
         subtitle: (!details.is_empty()).then(|| details.join(SEPARATOR)),
         url: Some(link.unwrap_or_else(|| discussion.clone())),
         secondary_url: Some(discussion),
         secondary_title: Some(DISCUSSION_TITLE.to_string()),
+        badges,
         ..Default::default()
     })
 }
 
-thread_local! {
-    /// Each story row's badges, by discussion link, from the request being handled.
-    static BADGES: RefCell<HashMap<String, Vec<Badge>>> = RefCell::new(HashMap::new());
-    /// The dropdown filter Volant sent with the request being handled, if any.
-    static FILTER: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// The owner's preferences sent with the request being handled; empty from Volant before 0.3.22.
-    static PREFERENCES: RefCell<Preferences> = RefCell::new(Preferences::default());
-}
-
-/// The part of a request the kit's `Request` does not read: the dropdown filter.
-#[derive(Deserialize)]
-struct Extra { filter: Option<String> }
-
-/// Handles a request and adds each story row's badges to the reply. The kit's rows have no badges
-/// field and its requests no filter, so the filter is read here and the badges are attached to the
-/// encoded rows by discussion link, which every story row has.
-pub fn respond(input: &[u8]) -> String {
-    BADGES.with(|all| all.borrow_mut().clear());
-    let filter = serde_json::from_slice::<Extra>(input).ok().and_then(|extra| extra.filter);
-    FILTER.with(|current| *current.borrow_mut() = filter);
-    let preferences = Preferences::from_input(input);
-    let show_badges = preferences.bool("showBadges", true);
-    PREFERENCES.with(|current| *current.borrow_mut() = preferences);
-    let output = volant_extension_kit::handle(input, handle);
-    if !show_badges { return output; }
-    let Ok(mut reply) = serde_json::from_str::<serde_json::Value>(&output) else { return output };
-    BADGES.with(|all| {
-        let all = all.borrow();
-        for row in reply.get_mut("items").and_then(|items| items.as_array_mut()).into_iter().flatten() {
-            let found = row.get("secondaryURL").and_then(|link| link.as_str()).and_then(|link| all.get(link));
-            if let Some(badges) = found.and_then(|badges| serde_json::to_value(badges).ok()) { row["badges"] = badges; }
-        }
-    });
-    reply.to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(handle);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::{handle as run, manifest_permits};
+    use volant_extension_kit::handle as run;
+    use volant_extension_kit::testing::check_manifest;
 
     const MANIFEST: &str = include_str!("../manifest.json");
+
+    /// The reply Volant reads for a raw request.
+    fn respond(input: &[u8]) -> String {
+        run(input, handle)
+    }
 
     #[test]
     fn queries_choose_hn_pages_or_search() {
@@ -200,12 +164,10 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_a_manifest_host() {
-        for query in ["", "top", "new", "ask", "show", "rust wasm", "C++ & you?"] {
-            for filter in [None, Some("top"), Some("new"), Some("ask"), Some("show"), Some("unknown")] {
-                let url = url_for(query, filter, 1_000_000, DEFAULT_LIMIT);
-                assert!(manifest_permits(MANIFEST, &url), "{url}");
-            }
-        }
+        let filters = [None, Some("top"), Some("new"), Some("ask"), Some("show"), Some("unknown")];
+        let urls: Vec<String> = ["", "top", "new", "ask", "show", "rust wasm", "C++ & you?"].iter()
+            .flat_map(|query| filters.iter().map(move |filter| url_for(query, *filter, 1_000_000, DEFAULT_LIMIT))).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
     }
 
     #[test]
