@@ -78,7 +78,7 @@ fn handle(request: &Request) -> Result<Reply, String> {
         return change;
     }
     if request.is_plan() {
-        return Ok(Reply::Fetch(vec![url_for(&request.query)?]));
+        return Ok(Reply::fetch(vec![url_for(&request.query)?]));
     }
     let response = request.responses.first().ok_or(NOTHING)?;
     match response.status {
@@ -91,7 +91,7 @@ fn handle(request: &Request) -> Result<Reply, String> {
         let key = item.secondary_url.as_deref().and_then(key_of)?;
         Some(Story { key, domain: item.url.as_deref().and_then(story_domain), item })
     }).collect();
-    Ok(Reply::Items(State::load(request).arrange(stories)))
+    Ok(Reply::items(State::load(request).arrange(stories)))
 }
 
 /// One row for a story; stories without a title or a discussion link on lobste.rs are skipped.
@@ -120,7 +120,8 @@ volant_extension!(handle);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::{handle as run, manifest_permits};
+    use volant_extension_kit::handle as run;
+    use volant_extension_kit::testing::check_manifest;
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
@@ -137,10 +138,8 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_a_manifest_host() {
-        for query in ["", "hot", "new", "rust", "t web-dev"] {
-            let url = url_for(query).unwrap();
-            assert!(manifest_permits(MANIFEST, &url), "{url}");
-        }
+        let urls: Vec<String> = ["", "hot", "new", "rust", "t web-dev"].iter().map(|query| url_for(query).unwrap()).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
     }
 
     #[test]

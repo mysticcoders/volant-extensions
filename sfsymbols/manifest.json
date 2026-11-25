@@ -2,14 +2,14 @@
   "abiVersion": 1,
   "id": "community.volant.sfsymbols",
   "name": "SF Symbols",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "sfsymbols.wasm",
   "capabilities": [],
   "output": "items",
   "mode": "search",
   "placeholder": "Search symbol names, such as heart.fill",
   "timeoutSeconds": 2,
-  "sha256": "057a9b9c9c42772bba8d02cdebeffafa1d74048609c79af73b0eca57c776a82d",
+  "sha256": "9515d05d513cfc6bc440e389254e26f9308ef0e3500c32590b5b02d87ab4e66f",
   "icon": "icon.webp",
   "iconSha256": "0ab6afd3e44c010d1d1b987367e3a4137fbdd0428d22c0239a08434e87cd9b80"
 }

@@ -2,8 +2,8 @@
 //! its description and latest version, and its all-time and recent downloads as badges, with the crate
 //! whose name matches the search first. Return opens the crate on crates.io; Command-Return opens its
 //! repository, or its documentation on docs.rs when it names no repository.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{encode_query, is_web_link, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{encode_query, is_web_link, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const SEARCH: &str = "https://crates.io/api/v1/crates?per_page=20&q=";
 const PAGE: &str = "https://crates.io/crates/";
@@ -14,8 +14,6 @@ const DOWNLOADS: &str = " downloads";
 const RECENT: &str = " recent";
 const VERSION_PREFIX: &str = "v";
 const SEPARATOR: &str = " · ";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const QUERY_SLOT: &str = "{query}";
 const STATUS_SLOT: &str = "{status}";
 const PROMPT: &str = "Type a crate name or keyword, such as serde.";
@@ -25,25 +23,12 @@ const BUSY: &str = "crates.io is busy. Try again in a minute.";
 const UNAVAILABLE: &str = "crates.io is unavailable (HTTP {status}). Try again.";
 const UNREADABLE: &str = "crates.io sent a reply Volant could not read.";
 const NOTHING: &str = "crates.io returned nothing.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const MAXIMUM_QUERY: usize = 200;
 const OK: i64 = 200;
 const UNREACHED: i64 = 0;
 const TOO_MANY: i64 = 429;
 const COMPACT_UNITS: [(u64, &str); 3] = [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")];
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response { status: i64, body: String }
 
 #[derive(Deserialize)]
 struct Page { crates: Vec<Crate> }
@@ -62,31 +47,8 @@ struct Crate {
     exact_match: bool,
 }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    symbol: Option<&'static str>,
-    text: String,
-}
-
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
+fn message(text: &str) -> Item {
+    Item::titled(text)
 }
 
 /// The text to search for: trimmed and at most 200 characters. None when nothing is typed.
@@ -129,7 +91,7 @@ fn failure(status: i64) -> String {
 
 /// One row for a crate: its description and latest version, its downloads as badges, its crates.io page
 /// and its repository or documentation. Crates whose names could not form a crates.io link are skipped.
-fn row(found: Crate) -> Option<Row> {
+fn row(found: Crate) -> Option<Item> {
     let valid = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if found.name.is_empty() || !found.name.chars().all(valid) { return None; }
     let version = found.max_stable_version.or(found.default_version).or(found.max_version);
@@ -137,57 +99,53 @@ fn row(found: Crate) -> Option<Row> {
         version.map(|version| format!("{VERSION_PREFIX}{version}"))]
         .into_iter().flatten().filter(|text| !text.is_empty()).collect();
     let mut badges = Vec::new();
-    if let Some(total) = found.downloads { badges.push(Badge { symbol: None, text: format!("{}{DOWNLOADS}", compact(total)) }); }
+    if let Some(total) = found.downloads { badges.push(Badge::plain(format!("{}{DOWNLOADS}", compact(total)))); }
     if let Some(recent) = found.recent_downloads.filter(|count| *count > 0) {
-        badges.push(Badge { symbol: None, text: format!("{}{RECENT}", compact(recent)) });
+        badges.push(Badge::plain(format!("{}{RECENT}", compact(recent))));
     }
     let (secondary_url, secondary_title) = match found.repository.filter(|link| is_web_link(link)) {
         Some(repository) => (repository, REPOSITORY_TITLE),
         None => (format!("{DOCS}{}", found.name), DOCS_TITLE),
     };
-    Some(Row {
+    Some(Item {
         url: Some(format!("{PAGE}{}", found.name)),
         title: found.name,
         subtitle: Some(details.join(SEPARATOR)).filter(|text| !text.is_empty()),
         secondary_url: Some(secondary_url),
         secondary_title: Some(secondary_title.to_string()),
         badges,
+        ..Default::default()
     })
 }
 
 /// The rows for a search reply, the crate named exactly as typed first.
-fn render(request: &Request, text: &str) -> Vec<Row> {
+fn render(request: &Request, text: &str) -> Vec<Item> {
     let Some(response) = request.responses.first() else { return vec![message(NOTHING)] };
     if response.status != OK { return vec![message(&failure(response.status))]; }
     let Ok(page) = serde_json::from_str::<Page>(&response.body) else { return vec![message(UNREADABLE)] };
     let mut crates = page.crates;
     crates.sort_by_key(|found| !(found.exact_match || same_name(&found.name, text)));
-    let rows: Vec<Row> = crates.into_iter().filter_map(row).collect();
+    let rows: Vec<Item> = crates.into_iter().filter_map(row).collect();
     if rows.is_empty() { return vec![message(&NO_MATCH.replace(QUERY_SLOT, text))]; }
     rows
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
-    let Some(text) = search_text(&request.query) else { return items(vec![message(PROMPT)]) };
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": [url_for(&text)] }).to_string(),
-        RENDER => items(render(&request, &text)),
-        _ => items(vec![message(ONLY_LISTS)]),
-    }
+/// Handles one request: the search URL to fetch when planning, the crates it found when rendering.
+fn respond(request: &Request) -> Result<Reply, String> {
+    let Some(text) = search_text(&request.query) else { return Ok(Reply::message(PROMPT)) };
+    Ok(match request.phase {
+        Phase::Plan => Reply::fetch(vec![url_for(&text)]),
+        Phase::Render => Reply::items(render(request, &text)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const PAGE_BODY: &str = r#"{"crates":[
@@ -200,7 +158,7 @@ mod tests {
     ],"meta":{"total":3,"next_page":null,"prev_page":null}}"#;
 
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn rendered(query: &str, status: i64, body: &str) -> Vec<serde_json::Value> {
@@ -211,9 +169,11 @@ mod tests {
 
     #[test]
     fn queries_become_encoded_search_urls_on_the_manifest_host() {
-        for query in ["serde", "serde json", "tokio::sync", "a&b=c", "<script>", "#hash", "100%", "crème brûlée", "🦀", &"x".repeat(500)] {
-            let url = url_for(&search_text(query).unwrap());
-            assert!(manifest_permits(MANIFEST, &url), "{url}");
+        let long = "x".repeat(500);
+        let urls: Vec<String> = ["serde", "serde json", "tokio::sync", "a&b=c", "<script>", "#hash", "100%", "crème brûlée", "🦀", &long]
+            .iter().map(|query| url_for(&search_text(query).unwrap())).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
+        for url in &urls {
             assert!(!url.contains(' ') && !url.contains('#'), "{url}");
         }
         assert_eq!(url_for("serde json"), "https://crates.io/api/v1/crates?per_page=20&q=serde%20json");
@@ -268,6 +228,5 @@ mod tests {
         let none = reply(serde_json::json!({"phase":"render","query":"serde","now":0,"responses":[]}));
         assert_eq!(none["items"][0]["title"], NOTHING);
         assert_eq!(reply(serde_json::json!({"phase":"action","query":"serde","now":0}))["items"][0]["title"], ONLY_LISTS);
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&respond(b"nope")).unwrap()["items"][0]["title"], NOT_UNDERSTOOD);
     }
 }

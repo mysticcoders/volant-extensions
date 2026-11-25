@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.lobsters",
   "name": "Lobsters",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "module": "lobsters.wasm",
   "capabilities": [],
   "hosts": [
@@ -10,7 +10,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "046d95af84fd25164d6dde543300dd149b3f8e578b1c96f4c4a1bd9ff9be316d",
+  "sha256": "c347770098520a4c722a320a84113897d65bd784bd8f77188a9aa1832782c36e",
   "icon": "icon.webp",
   "iconSha256": "b4da99fe68c508ac4e5a4a7a3c4401a7eb8c0f91ecdb19111916346e58dfbb11",
   "storage": true

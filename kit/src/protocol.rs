@@ -55,12 +55,18 @@ pub struct Request {
     pub preferences: Preferences,
     /// The clipboard's text, for a manifest that declares the `clipboard` permission.
     pub clipboard: Option<String>,
-    /// The whole request as Volant sent it, for a field this kit does not know yet.
+    /// The request's JSON text as Volant sent it; read it with [`Request::raw_value`].
     #[serde(skip)]
-    pub raw: serde_json::Value,
+    pub raw: String,
 }
 
 impl Request {
+    /// The whole request as JSON, for a field this kit does not know yet. Parsed on each call, and
+    /// linked into a module only when an extension calls it.
+    pub fn raw_value(&self) -> serde_json::Value {
+        serde_json::from_str(&self.raw).unwrap_or_default()
+    }
+
     /// Whether this is the plan phase, which returns URLs to fetch rather than rows.
     pub fn is_plan(&self) -> bool {
         self.phase == Phase::Plan
@@ -179,6 +185,10 @@ pub struct Item {
     /// not know are ignored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
+    /// How the row reads at a glance: "positive", "warning", "critical" or "info". Volant 0.4.15 and
+    /// later draw it as a colored dot; tones Volant does not know are ignored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
     /// Up to three short facts at the row's end, in place of the extension's name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub badges: Vec<Badge>,
@@ -225,6 +235,11 @@ pub struct Badge {
 impl Badge {
     pub fn new(symbol: &str, text: impl Into<String>) -> Badge {
         Badge { symbol: Some(symbol.to_string()), text: text.into() }
+    }
+
+    /// A badge with text and no symbol.
+    pub fn plain(text: impl Into<String>) -> Badge {
+        Badge { symbol: None, text: text.into() }
     }
 }
 
@@ -276,9 +291,7 @@ pub struct Forecast {
     pub high: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub low: Option<f64>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hours: Vec<ForecastHour>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub days: Vec<ForecastDay>,
 }
 
@@ -413,8 +426,8 @@ mod tests {
     const VOLANT_NETWORK: &str = "../../volant/Core/Sources/VolantCore/Extensions/ExtensionNetwork.swift";
     const REQUEST_FIELDS: [&str; 13] = ["phase", "query", "now", "responses", "storage", "action", "item", "state", "units",
                                          "location", "filter", "preferences", "clipboard"];
-    const ITEM_FIELDS: [&str; 13] = ["title", "subtitle", "url", "secondaryURL", "secondaryTitle", "actions", "onOpen",
-                                      "primaryAction", "symbol", "badges", "copy", "image", "forecast"];
+    const ITEM_FIELDS: [&str; 14] = ["title", "subtitle", "url", "secondaryURL", "secondaryTitle", "actions", "onOpen",
+                                      "primaryAction", "symbol", "badges", "copy", "image", "forecast", "tone"];
     const REPLY_FIELDS: [&str; 4] = ["items", "storage", "notice", "text"];
 
     /// Every row field set, so serializing it names each field the kit writes.
@@ -425,6 +438,7 @@ mod tests {
             symbol: Some("sun".into()), badges: vec![Badge::new("points", "1")], copy: Some(RowCopy::text("x", None)),
             image: Some(RowImage { url: "https://example.com/i.png".into() }),
             forecast: Some(Forecast { place: "p".into(), ..Default::default() }),
+            tone: Some("positive".into()),
         }
     }
 

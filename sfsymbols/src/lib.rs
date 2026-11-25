@@ -13,8 +13,7 @@
 //! every word required. Spaces count as dots, so `heart fill` finds `heart.fill`. Localized variants
 //! such as `character.ar` come after the rest, and shorter names first within each kind of match. An
 //! exact name adds rows with its SwiftUI and UIKit code, ready to copy.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::volant_extension_output;
+use volant_extension_kit::{volant_extension, Badge, Item, Phase, Reply, Request};
 
 const SYMBOLS: &str = include_str!("symbols.tsv");
 const RELEASE_LINE: &str = "@release";
@@ -26,9 +25,7 @@ const LIST: char = ',';
 const DOT: &str = ".";
 const IOS: &str = "iOS ";
 const MACOS: &str = "macOS ";
-const RENDER: &str = "render";
 const PROMPT: &str = "Type part of a symbol name, such as heart or arrow.right.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const NO_MATCH_START: &str = "No SF Symbol matches “";
 const NO_MATCH_END: &str = "”";
@@ -142,28 +139,8 @@ fn find<'a, 'b>(query: &str, tables: &Tables, symbols: &'b [Symbol<'a>]) -> Vec<
     found.into_iter().take(MAXIMUM_ROWS).map(|(.., symbol, locale)| (symbol, locale)).collect()
 }
 
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge with only text. Volant 0.3.8 and later show it in place of the extension's name.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
-
 /// A symbol's row: its name as the title, so Return copies it, and what is known about it.
-fn row(symbol: &Symbol, locale: Option<&str>, tables: &Tables) -> Row {
+fn row(symbol: &Symbol, locale: Option<&str>, tables: &Tables) -> Item {
     let mut details: Vec<String> = symbol.categories.split(LIST)
         .filter_map(|key| tables.categories.iter().find(|(k, _)| *k == key).map(|(_, title)| title.to_string())).collect();
     if let Some((_, ios, macos)) = tables.releases.iter().find(|(key, ..)| *key == symbol.release) {
@@ -174,19 +151,25 @@ fn row(symbol: &Symbol, locale: Option<&str>, tables: &Tables) -> Row {
     let mut badges = Vec::new();
     match symbol.restriction {
         "" => {}
-        RESTRICTED_GENERIC => { details.push(RESTRICTED_FALLBACK.to_string()); badges.push(Badge { text: RESTRICTED_BADGE.to_string() }); }
-        feature => { details.push([RESTRICTED_START, feature].concat()); badges.push(Badge { text: RESTRICTED_BADGE.to_string() }); }
+        RESTRICTED_GENERIC => { details.push(RESTRICTED_FALLBACK.to_string()); badges.push(restricted_badge()); }
+        feature => { details.push([RESTRICTED_START, feature].concat()); badges.push(restricted_badge()); }
     }
-    Row { title: symbol.name.to_string(), subtitle: Some(details.join(SEPARATOR)), badges }
+    Item { title: symbol.name.to_string(), subtitle: Some(details.join(SEPARATOR)), badges, ..Default::default() }
+}
+
+/// The badge on a symbol Apple restricts to referring to one of its own features.
+fn restricted_badge() -> Badge {
+    Badge::plain(RESTRICTED_BADGE.to_string())
 }
 
 /// Rows with the code that draws `name` in SwiftUI, UIKit and AppKit, each copied by Return.
-fn code_rows(name: &str) -> [Row; 3] {
-    let code = |start: &str, end: &str, hint: &str| Row { title: [start, name, end].concat(), subtitle: Some(hint.to_string()), ..Default::default() };
+fn code_rows(name: &str) -> [Item; 3] {
+    let code = |start: &str, end: &str, hint: &str| Item { subtitle: Some(hint.to_string()), ..Item::titled([start, name, end].concat()) };
     [code(SWIFTUI_START, SWIFTUI_END, SWIFTUI_HINT), code(UIKIT_START, UIKIT_END, UIKIT_HINT), code(APPKIT_START, APPKIT_END, APPKIT_HINT)]
 }
 
-fn rows(query: &str) -> Vec<Row> {
+/// The rows for a query: each match, with code rows after an exact name, at most `MAXIMUM_ROWS`.
+fn rows(query: &str) -> Vec<Item> {
     let (tables, symbols) = parse(SYMBOLS);
     let found = find(query, &tables, &symbols);
     let normalized = query.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(DOT);
@@ -199,31 +182,26 @@ fn rows(query: &str) -> Vec<Row> {
     rows
 }
 
-fn message(title: String, subtitle: Option<&str>) -> Vec<Row> {
-    vec![Row { title, subtitle: subtitle.map(str::to_string), ..Default::default() }]
-}
-
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(message(NOT_UNDERSTOOD.to_string(), None)) };
-    if request.phase != RENDER { return items(message(ONLY_LISTS.to_string(), None)); }
-    if request.query.trim().is_empty() { return items(message(PROMPT.to_string(), None)); }
+/// Lists the symbols matching the typed text, a prompt when nothing is typed, or a row saying none
+/// matches.
+fn respond(request: &Request) -> Result<Reply, String> {
+    if request.phase != Phase::Render { return Ok(Reply::message(ONLY_LISTS)); }
+    if request.query.trim().is_empty() { return Ok(Reply::message(PROMPT)); }
     let found = rows(&request.query);
     if found.is_empty() {
-        return items(message([NO_MATCH_START, request.query.trim(), NO_MATCH_END].concat(), Some(NO_MATCH_HINT)));
+        let title = [NO_MATCH_START, request.query.trim(), NO_MATCH_END].concat();
+        return Ok(Reply::items(vec![Item { subtitle: Some(NO_MATCH_HINT.to_string()), ..Item::titled(title) }]));
     }
-    items(found)
+    Ok(Reply::items(found))
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use volant_extension_kit::serde_json;
+    use volant_extension_kit::testing::{check_manifest, items, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
@@ -244,8 +222,7 @@ mod tests {
 
     fn reply(query: &str) -> Vec<serde_json::Value> {
         let request = serde_json::json!({"phase":"render","query":query,"now":0});
-        let reply: serde_json::Value = serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap();
-        reply["items"].as_array().unwrap().clone()
+        items(respond, request)
     }
 
     #[test]
@@ -279,7 +256,7 @@ mod tests {
         assert_eq!(row(&symbols[2], Some("Arabic"), &tables).subtitle.unwrap(), "Shapes · iOS 18.0, macOS 15.0 · Localized for Arabic");
         let restricted = row(&symbols[4], None, &tables);
         assert_eq!(restricted.subtitle.unwrap(), "Health · iOS 18.0, macOS 15.0 · Use only to refer to Apple’s Example feature");
-        assert_eq!(restricted.badges, [Badge { text: "Restricted".into() }]);
+        assert_eq!(restricted.badges, [Badge::plain("Restricted")]);
     }
 
     #[test]
@@ -308,9 +285,9 @@ mod tests {
         let none = reply("qqqzzzxx");
         assert_eq!(none[0]["title"], "No SF Symbol matches “qqqzzzxx”");
         assert_eq!(none[0]["subtitle"], NO_MATCH_HINT);
-        let plan: serde_json::Value = serde_json::from_str(&respond(br#"{"phase":"plan","query":"x","now":0}"#)).unwrap();
+        let plan = run(respond, serde_json::json!({"phase":"plan","query":"x","now":0}));
         assert_eq!(plan["items"][0]["title"], ONLY_LISTS);
-        assert!(respond(b"{").contains(NOT_UNDERSTOOD));
+        assert!(volant_extension_kit::handle(b"{", respond).contains("does not understand"));
     }
 
     #[test]
@@ -318,5 +295,6 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
         assert!(manifest.get("hosts").is_none() && manifest.get("permissions").is_none());
         assert_eq!(manifest["mode"], "search");
+        check_manifest(MANIFEST, include_str!("lib.rs"), &[]);
     }
 }

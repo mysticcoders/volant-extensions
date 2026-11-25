@@ -1,8 +1,8 @@
 //! MDN for Volant: search MDN Web Docs in English through its site search API. Each row shows a
 //! page's title and summary, with the part of MDN it belongs to, such as CSS or JavaScript, as a badge.
 //! Return opens the page on developer.mozilla.org.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{encode_query, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{encode_query, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const SEARCH: &str = "https://developer.mozilla.org/api/v1/search?locale=en-US&q=";
 const SITE: &str = "https://developer.mozilla.org";
@@ -10,8 +10,6 @@ const DOCS: &str = "/docs/";
 const WEB_SECTION: &str = "Web";
 const PATH_START: char = '/';
 const PROTOCOL_RELATIVE: &str = "//";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const QUERY_SLOT: &str = "{query}";
 const STATUS_SLOT: &str = "{status}";
 const PROMPT: &str = "Type what to look up, such as flexbox or Array.map.";
@@ -21,7 +19,6 @@ const BUSY: &str = "MDN is busy. Try again in a minute.";
 const UNAVAILABLE: &str = "MDN is unavailable (HTTP {status}). Try again.";
 const UNREADABLE: &str = "MDN sent a reply Volant could not read.";
 const NOTHING: &str = "MDN returned nothing.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const MAXIMUM_QUERY: usize = 200;
 const MAXIMUM_BADGE: usize = 32;
@@ -33,18 +30,6 @@ const TOO_MANY: i64 = 429;
 const SECTION_NAMES: [(&str, &str); 2] = [("API", "Web APIs"), ("Learn_web_development", "Learn")];
 
 #[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response { status: i64, body: String }
-
-#[derive(Deserialize)]
 struct Page { documents: Option<Vec<Document>> }
 
 #[derive(Deserialize)]
@@ -54,27 +39,8 @@ struct Document {
     summary: Option<String>,
 }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    symbol: Option<&'static str>,
-    text: String,
-}
-
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
+fn message(text: &str) -> Item {
+    Item::titled(text)
 }
 
 /// The text to search for: trimmed and at most 200 characters. None when nothing is typed.
@@ -109,48 +75,45 @@ fn failure(status: i64) -> String {
 }
 
 /// One row for a page, linked on developer.mozilla.org. Pages without a site path or a title are skipped.
-fn row(document: Document) -> Option<Row> {
+fn row(document: Document) -> Option<Item> {
     let path = document.mdn_url;
     let title = document.title.split_whitespace().collect::<Vec<_>>().join(" ");
     if !path.starts_with(PATH_START) || path.starts_with(PROTOCOL_RELATIVE) || path.contains(char::is_whitespace) || title.is_empty() { return None; }
-    Some(Row {
+    Some(Item {
         title,
         subtitle: document.summary.map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|text| !text.is_empty()),
-        badges: section(&path).map(|text| Badge { symbol: None, text }).into_iter().collect(),
+        badges: section(&path).map(|text| Badge::plain(text)).into_iter().collect(),
         url: Some(format!("{SITE}{path}")),
+        ..Default::default()
     })
 }
 
-fn render(request: &Request, text: &str) -> Vec<Row> {
+/// The rows for a search reply, or a row saying why there are none.
+fn render(request: &Request, text: &str) -> Vec<Item> {
     let Some(response) = request.responses.first() else { return vec![message(NOTHING)] };
     if response.status != OK { return vec![message(&failure(response.status))]; }
     let Ok(page) = serde_json::from_str::<Page>(&response.body) else { return vec![message(UNREADABLE)] };
-    let rows: Vec<Row> = page.documents.unwrap_or_default().into_iter().filter_map(row).collect();
+    let rows: Vec<Item> = page.documents.unwrap_or_default().into_iter().filter_map(row).collect();
     if rows.is_empty() { return vec![message(&NO_MATCH.replace(QUERY_SLOT, text))]; }
     rows
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
-    let Some(text) = search_text(&request.query) else { return items(vec![message(PROMPT)]) };
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": [url_for(&text)] }).to_string(),
-        RENDER => items(render(&request, &text)),
-        _ => items(vec![message(ONLY_LISTS)]),
-    }
+/// Handles one request: the search URL to fetch when planning, the pages it found when rendering.
+fn respond(request: &Request) -> Result<Reply, String> {
+    let Some(text) = search_text(&request.query) else { return Ok(Reply::message(PROMPT)) };
+    Ok(match request.phase {
+        Phase::Plan => Reply::fetch(vec![url_for(&text)]),
+        Phase::Render => Reply::items(render(request, &text)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const PAGE_BODY: &str = r#"{"documents":[
@@ -164,7 +127,7 @@ mod tests {
     ],"metadata":{"took_ms":27,"size":10,"page":1,"total":{"value":5,"relation":"eq"}},"suggestions":[]}"#;
 
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn rendered(query: &str, status: i64, body: &str) -> Vec<serde_json::Value> {
@@ -175,9 +138,11 @@ mod tests {
 
     #[test]
     fn queries_become_encoded_search_urls_on_the_manifest_host() {
-        for query in ["flexbox", "Array.prototype.map", "<div>", "a&b=c", "#id", "100%", "::before", "crème", "🦊", &"x".repeat(500)] {
-            let url = url_for(&search_text(query).unwrap());
-            assert!(manifest_permits(MANIFEST, &url), "{url}");
+        let long = "x".repeat(500);
+        let urls: Vec<String> = ["flexbox", "Array.prototype.map", "<div>", "a&b=c", "#id", "100%", "::before", "crème", "🦊", &long]
+            .iter().map(|query| url_for(&search_text(query).unwrap())).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
+        for url in &urls {
             assert!(!url.contains(' ') && !url.contains('#'), "{url}");
         }
         assert_eq!(url_for("<div> element"), "https://developer.mozilla.org/api/v1/search?locale=en-US&q=%3Cdiv%3E%20element");

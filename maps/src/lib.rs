@@ -6,8 +6,8 @@
 //! Nominatim's usage policy allows at most one request a second and no searching as you type. The
 //! manifest's search mode waits for text, Volant runs it only once typing pauses, and every run plans
 //! exactly one request. Search data © OpenStreetMap contributors, under the ODbL.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{encode_query, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{encode_query, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const SEARCH: &str = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&q=";
 const APPLE_MAPS: &str = "https://maps.apple.com/?q=";
@@ -22,8 +22,6 @@ const ADDRESS_SEPARATOR: &str = ", ";
 const PATH_SEPARATOR: &str = "/";
 const GENERIC_TYPE: &str = "yes";
 const MAXIMUM_BADGE: usize = 32;
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const OK: i64 = 200;
 const FORBIDDEN: i64 = 403;
 const TOO_MANY: i64 = 429;
@@ -34,20 +32,7 @@ const UNREADABLE: &str = "OpenStreetMap sent a reply Volant could not read.";
 const REFUSED: &str = "OpenStreetMap's search is busy or refused this request. Try again in a minute.";
 const UNAVAILABLE_PREFIX: &str = "OpenStreetMap search is unavailable (HTTP ";
 const UNAVAILABLE_SUFFIX: &str = "). Try again.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response { status: i64, body: String }
 
 /// The fields of a Nominatim `jsonv2` result this extension reads.
 #[derive(Deserialize)]
@@ -66,30 +51,6 @@ struct Place {
     category: String,
     #[serde(default, rename = "type")]
     kind: String,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a short text Volant shows at the row's end (Volant 0.3.8 and later).
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
-
-/// One explaining row, for a prompt, an empty result or a failure.
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
 }
 
 /// The Nominatim search for the typed text.
@@ -136,7 +97,7 @@ fn osm_link(place: &Place, latitude: &str, longitude: &str) -> String {
 
 /// One row for a place: its name, the rest of its address, its kind as a badge, Apple Maps on
 /// Return and OpenStreetMap on Command-Return. Places without a valid position are skipped.
-fn row(place: Place) -> Option<Row> {
+fn row(place: Place) -> Option<Item> {
     let latitude = coordinate(&place.lat, 90.0)?;
     let longitude = coordinate(&place.lon, 180.0)?;
     let title = if place.name.trim().is_empty() {
@@ -147,46 +108,43 @@ fn row(place: Place) -> Option<Row> {
     if title.is_empty() { return None; }
     let address = place.display_name.strip_prefix(title.as_str()).map_or(place.display_name.as_str(), |rest| rest.trim_start_matches(ADDRESS_SEPARATOR));
     let apple = format!("{APPLE_MAPS}{}{APPLE_MAPS_POSITION}{latitude}{COORDINATE_SEPARATOR}{longitude}", encode_query(&title));
-    Some(Row {
+    Some(Item {
         subtitle: (!address.trim().is_empty()).then(|| address.trim().to_string()),
         url: Some(apple),
         secondary_url: Some(osm_link(&place, latitude, longitude)),
         secondary_title: Some(OSM_TITLE.to_string()),
-        badges: kind(&place).map(|text| Badge { text }).into_iter().collect(),
+        badges: kind(&place).map(|text| Badge::plain(text)).into_iter().collect(),
         title,
+        ..Default::default()
     })
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
-    match request.phase.as_str() {
-        PLAN if request.query.trim().is_empty() => items(vec![message(PROMPT)]),
-        PLAN => serde_json::json!({ "fetch": [url_for(&request.query)] }).to_string(),
-        RENDER => items(render(&request)),
-        _ => items(vec![message(ONLY_LISTS)]),
+/// Asks for text when there is none, plans the one search, then renders its places.
+fn respond(request: &Request) -> Result<Reply, String> {
+    match request.phase {
+        Phase::Plan if request.query.trim().is_empty() => Ok(Reply::message(PROMPT)),
+        Phase::Plan => Ok(Reply::fetch(vec![url_for(&request.query)])),
+        Phase::Render => render(request).map(Reply::items),
+        _ => Ok(Reply::message(ONLY_LISTS)),
     }
 }
 
-fn render(request: &Request) -> Vec<Row> {
-    let Some(response) = request.responses.first() else { return vec![message(NOTHING)] };
-    if response.status != OK { return vec![message(&failure(response.status))]; }
-    let Ok(places) = serde_json::from_str::<Vec<Place>>(&response.body) else { return vec![message(UNREADABLE)] };
-    let rows: Vec<Row> = places.into_iter().filter_map(row).collect();
-    if rows.is_empty() { return vec![message(NO_PLACES)]; }
-    rows
+/// The place rows for the search's response, or the message explaining why there are none.
+fn render(request: &Request) -> Result<Vec<Item>, String> {
+    let response = request.responses.first().ok_or(NOTHING)?;
+    if response.status != OK { return Err(failure(response.status)); }
+    let places = serde_json::from_str::<Vec<Place>>(&response.body).map_err(|_| UNREADABLE.to_string())?;
+    let rows: Vec<Item> = places.into_iter().filter_map(row).collect();
+    if rows.is_empty() { return Ok(vec![Item::titled(NO_PLACES)]); }
+    Ok(rows)
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
@@ -201,8 +159,9 @@ mod tests {
         {"place_id":3,"osm_type":"","lat":"10.5","lon":"20.25","category":"place","type":"bus_stop","name":"Stop & Go","display_name":"Elsewhere"},
         {"place_id":4,"osm_type":"node","osm_id":7,"lat":"999","lon":"0","category":"x","type":"y","name":"Off the map","display_name":"Nowhere"}]"#;
 
+    /// The JSON Volant reads for a request.
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn render_body(status: i64, body: &str) -> Vec<serde_json::Value> {
@@ -218,12 +177,14 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_a_manifest_host() {
+        let mut urls = Vec::new();
         for query in ["paris", "1600 Pennsylvania Ave NW, Washington", "Café & Bar #1", "東京駅", "a/b?c=d"] {
             let plan = reply(serde_json::json!({"phase":"plan","query":query,"now":0}));
             let fetch = plan["fetch"].as_array().unwrap();
             assert_eq!(fetch.len(), 1, "Nominatim's policy: one request per run");
-            assert!(manifest_permits(MANIFEST, fetch[0].as_str().unwrap()), "{query}");
+            urls.push(fetch[0].as_str().unwrap().to_string());
         }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
         let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
         assert_eq!(manifest["hosts"], serde_json::json!(["nominatim.openstreetmap.org"]));
         assert_eq!(manifest["mode"], "search");

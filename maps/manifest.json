@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.maps",
   "name": "Maps",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "maps.wasm",
   "capabilities": [],
   "hosts": [
@@ -12,7 +12,7 @@
   "mode": "search",
   "placeholder": "Search for a place or address",
   "timeoutSeconds": 2,
-  "sha256": "0ec72ba969dc737b21c57c730e144a6217f9e4642b77334834bc0a32dfe5c5d4",
+  "sha256": "6e34fcef67f33696ac160c1031fbec30ccab1f2ad942bea2c928a1b5f7d5352d",
   "icon": "icon.webp",
   "iconSha256": "0ec3ef2fb31b3624b96c5022b68c1c97d91d369d9b09513aedd3606072691556"
 }

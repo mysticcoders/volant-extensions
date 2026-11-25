@@ -7,13 +7,10 @@
 //! row says how many bytes that is. The algorithms are implemented here, from FIPS 180-4 and RFC 1321,
 //! and checked against their published test vectors, so the module needs no other crates. A digest is
 //! at most 128 characters, well within the 300 Volant shows and copies from a row.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::volant_extension_output;
+use volant_extension_kit::{volant_extension, Badge, Item, Phase, Reply, Request, TextSource};
 
-const RENDER: &str = "render";
 const PROMPT: &str = "Type or copy some text to hash it.";
 const PROMPT_DETAIL: &str = "With the field empty, Hash reads the clipboard's text when it runs";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const FROM_CLIPBOARD: &str = "From clipboard";
 const FROM_TYPED: &str = "From typed text";
@@ -75,44 +72,9 @@ const MD5_ROUNDS: [u32; 64] = [
     0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
 ];
 
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    clipboard: Option<String>,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge with only text. Volant 0.3.8 and later show it in place of the extension's name.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
-
 /// Where the hashed text came from, named in every row's subtitle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Source { Typed, Clipboard }
-
-impl Source {
-    fn label(self) -> &'static str {
-        match self { Source::Typed => FROM_TYPED, Source::Clipboard => FROM_CLIPBOARD }
-    }
-}
-
-/// The text to hash: what was typed when it has more than whitespace, otherwise the clipboard's text
-/// when it does, otherwise nothing. The text is hashed exactly as given.
-fn input(request: &Request) -> Option<(&str, Source)> {
-    let has_text = |text: &str| !text.trim().is_empty();
-    if has_text(&request.query) { return Some((&request.query, Source::Typed)); }
-    request.clipboard.as_deref().filter(|text| has_text(text)).map(|text| (text, Source::Clipboard))
+fn label(source: TextSource) -> &'static str {
+    match source { TextSource::Typed => FROM_TYPED, TextSource::Clipboard => FROM_CLIPBOARD }
 }
 
 /// The Merkle–Damgård padding all four algorithms share: `0x80`, zeros, then the message length in bits
@@ -238,42 +200,36 @@ fn thousands(value: usize) -> String {
 }
 
 /// One row per algorithm, titled with its digest so Return copies it.
-fn rows(text: &str, source: Source) -> Vec<Row> {
+fn rows(text: &str, source: TextSource) -> Vec<Item> {
     let bytes = text.as_bytes();
     let size = [thousands(bytes.len()), (if bytes.len() == 1 { BYTE } else { BYTES }).to_string()].join(SPACE);
-    let subtitle = [source.label(), &size].join(SEPARATOR);
+    let subtitle = [label(source), &size].join(SEPARATOR);
     let digests: [(&str, fn(&[u8]) -> String); 4] = [(SHA256_NAME, sha256), (SHA1_NAME, sha1), (MD5_NAME, md5), (SHA512_NAME, sha512)];
-    digests.iter().map(|(name, digest)| Row {
+    digests.iter().map(|(name, digest)| Item {
         title: digest(bytes),
         subtitle: Some(subtitle.clone()),
-        badges: vec![Badge { text: name.to_string() }],
+        badges: vec![Badge::plain(name.to_string())],
+        ..Default::default()
     }).collect()
 }
 
-fn message(title: &str, subtitle: Option<&str>) -> Vec<Row> {
-    vec![Row { title: title.to_string(), subtitle: subtitle.map(str::to_string), ..Default::default() }]
+/// Hashes the typed text, or the clipboard's when nothing is typed. The clipboard's text is only
+/// hashed, never echoed, logged or stored.
+fn respond(request: &Request) -> Result<Reply, String> {
+    if request.phase != Phase::Render { return Ok(Reply::message(ONLY_LISTS)); }
+    Ok(Reply::items(match request.text_or_clipboard() {
+        Some((text, source)) => rows(text, source),
+        None => vec![Item { subtitle: Some(PROMPT_DETAIL.to_string()), ..Item::titled(PROMPT) }],
+    }))
 }
 
-/// Handles one request and returns the reply Volant reads. The clipboard's text is only hashed, never
-/// echoed, logged or stored.
-pub fn respond(input_bytes: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input_bytes) else { return items(message(NOT_UNDERSTOOD, None)) };
-    if request.phase != RENDER { return items(message(ONLY_LISTS, None)); }
-    match input(&request) {
-        Some((text, source)) => items(rows(text, source)),
-        None => items(message(PROMPT, Some(PROMPT_DETAIL))),
-    }
-}
-
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use volant_extension_kit::serde_json;
+    use volant_extension_kit::testing::{check_manifest, items};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const TWO_BLOCKS: &str = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
@@ -281,8 +237,7 @@ mod tests {
     const FOX: &str = "The quick brown fox jumps over the lazy dog";
 
     fn reply(request: serde_json::Value) -> Vec<serde_json::Value> {
-        let reply: serde_json::Value = serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap();
-        reply["items"].as_array().unwrap().clone()
+        items(respond, request)
     }
 
     fn all(text: &str) -> [String; 4] {
@@ -381,7 +336,7 @@ mod tests {
     #[test]
     fn other_phases_and_bad_requests() {
         assert_eq!(reply(serde_json::json!({"phase":"plan","query":"x","now":0}))[0]["title"], ONLY_LISTS);
-        assert!(respond(b"").contains(NOT_UNDERSTOOD));
+        assert!(volant_extension_kit::handle(b"", respond).contains("does not understand"));
     }
 
     #[test]
@@ -389,5 +344,6 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
         assert_eq!(manifest["permissions"], serde_json::json!(["clipboard"]));
         assert!(manifest.get("hosts").is_none() && manifest.get("storage").is_none());
+        check_manifest(MANIFEST, include_str!("lib.rs"), &[]);
     }
 }

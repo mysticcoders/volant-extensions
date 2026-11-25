@@ -163,11 +163,19 @@ replies are limited to 64 KiB, responses to 48 KB, and a module to 2 MiB with at
 memory. See Volant's [network extensions](https://github.com/mysticcoders/volant/blob/main/docs/network-extensions.md)
 documentation for the full contract.
 
-[`kit/`](kit) is a small Rust crate with the ABI glue (`volant_extension!`), the request and reply
-types, and helpers for ages, domains, query encoding, RFC 3339 timestamps and checking planned URLs
-against the manifest's hosts. [`npm/src/kit.ts`](npm/src/kit.ts) is its TypeScript counterpart.
-Every extension has a test that each URL it plans is https on a host its manifest declares, so the
-source cannot drift from what the owner approves.
+[`kit/`](kit) is a small Rust crate with the ABI glue and typed versions of everything Volant sends
+and reads. An extension is one function, `fn(&Request) -> Result<Reply, String>`, declared with
+`volant_extension!`. `Request` carries every request field (the dropdown `filter`, `preferences`,
+`clipboard`, `storage`, `location` and the rest, plus `raw_value()` for anything newer). `Item` carries every
+row field (badges, symbol, copy, image, forecast). `Reply` combines rows, storage, a notice and fetches
+the way Volant reads them. The kit also has helpers for ages, domains, query encoding and RFC 3339
+timestamps. Its protocol test compares these field lists with Volant's own types when a Volant checkout
+sits beside this repository. [`npm/src/kit.ts`](npm/src/kit.ts) is its TypeScript counterpart.
+
+Every extension calls `kit::testing::check_manifest`, which checks that each URL it plans is https on
+a host its manifest declares and that the code names each preference and filter id it declares, so the
+source cannot drift from what the owner approves. `kit::testing::items` runs a request through a
+handler the way Volant does.
 
 ## Storage and row actions
 
@@ -218,13 +226,11 @@ length) before sending them. Older Volant versions send no `preferences`, so alw
 same defaults the manifest declares; then an extension behaves the same everywhere until the owner
 changes something.
 
-In Rust, read them with `kit::Preferences`, kept apart from `Request` so extensions without
-preferences compile unchanged:
+In Rust, read them from `request.preferences`:
 
 ```rust
-let preferences = volant_extension_kit::Preferences::from_input(input);
-let limit = preferences.number("limit", 30.0) as usize;
-let show_badges = preferences.bool("showBadges", true);
+let limit = request.preferences.number(LIMIT, 30.0) as usize;
+let show_badges = request.preferences.bool(SHOW_BADGES, true);
 ```
 
 In TypeScript, read `request.preferences?.limit ?? 30`. Hacker News is the worked example: story count,

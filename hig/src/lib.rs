@@ -15,15 +15,13 @@
 //! summary (with its group, for components) and a badge naming its section.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use volant_extension_kit::volant_extension_output;
+use volant_extension_kit::{volant_extension, Badge, Item, Phase, Reply, Request};
 
 const DATA: &str = "https://developer.apple.com/tutorials/data/design/human-interface-guidelines/";
 const DATA_SUFFIX: &str = ".json";
 const SITE: &str = "https://developer.apple.com";
 const PAGE_PREFIX: &str = "/design/human-interface-guidelines/";
 const TOPIC: &str = "topic";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const GETTING_STARTED: &str = "Getting Started";
 const FOUNDATIONS: &str = "Foundations";
 const PATTERNS: &str = "Patterns";
@@ -38,7 +36,6 @@ const EMPTY_SECTION: &str = "This section listed no topics.";
 const PARTLY_LOADED_START: &str = "Some HIG pages did not load (";
 const PARTLY_LOADED_END: &str = "), so this list may be incomplete.";
 const UNREADABLE: &str = "Apple’s design site sent a page Volant could not read.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const SEPARATOR: &str = " · ";
 const ELLIPSIS: &str = "…";
@@ -83,22 +80,6 @@ const SECTIONS: [(&str, &str, &[&[usize]]); 6] = [
     ("technologies", TECHNOLOGIES, &[&[3]]),
 ];
 
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    filter: Option<String>,
-    #[serde(default)]
-    state: Option<String>,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response { url: String, status: i64, body: String }
-
 /// The parts of a DocC page this extension reads.
 #[derive(Deserialize)]
 struct DocPage {
@@ -140,21 +121,6 @@ pub struct Found(pub u8, pub u32, pub u8, pub String, pub String, pub String);
 /// What one render hands the next: the round just fetched, pages that failed, and matches so far.
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
 struct State { round: usize, failed: Vec<i64>, found: Vec<Found> }
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge with only text. Volant 0.3.8 and later show it in place of the extension's name.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
 
 /// The DocC JSON URL of a page.
 pub fn page_url(slug: &str) -> String {
@@ -231,20 +197,21 @@ fn fitted_state(round: usize, failed: Vec<i64>, found: Vec<Found>) -> String {
 
 /// A topic's row: its title, its summary (after its group, for a component), its page, and a badge
 /// naming its section.
-fn row(found: &Found) -> Row {
+fn row(found: &Found) -> Item {
     let page = PAGES.get(found.2 as usize);
     let details: Vec<&str> = [page.and_then(|page| page.group), Some(found.5.as_str())].into_iter().flatten().filter(|text| !text.is_empty()).collect();
-    Row {
+    Item {
         title: found.3.clone(),
         subtitle: (!details.is_empty()).then(|| details.join(SEPARATOR)),
         url: Some([SITE, PAGE_PREFIX, &found.4].concat()),
-        badges: page.map(|page| vec![Badge { text: page.section.to_string() }]).unwrap_or_default(),
+        badges: page.map(|page| vec![Badge::plain(page.section.to_string())]).unwrap_or_default(),
+        ..Default::default()
     }
 }
 
 /// The sections, for All with nothing typed: each opens its page, and the menu browses it.
-fn overview() -> Vec<Row> {
-    SECTIONS.iter().map(|(id, title, _)| Row {
+fn overview() -> Vec<Item> {
+    SECTIONS.iter().map(|(id, title, _)| Item {
         title: title.to_string(),
         subtitle: Some(SECTION_HINT.to_string()),
         url: Some([SITE, PAGE_PREFIX, id].concat()),
@@ -252,16 +219,18 @@ fn overview() -> Vec<Row> {
     }).collect()
 }
 
-fn message(title: String, subtitle: Option<&str>) -> Row {
-    Row { title, subtitle: subtitle.map(str::to_string), ..Default::default() }
+/// A row with a title and an optional detail, for a failure or an empty search.
+fn message(title: String, subtitle: Option<&str>) -> Item {
+    Item { title, subtitle: subtitle.map(str::to_string), ..Default::default() }
 }
 
+/// What a failed page read says.
 fn unavailable(status: i64) -> String {
     format!("Apple’s design site is unavailable (HTTP {status}). Try again.")
 }
 
 /// The rows once every round is in, or the next round's fetch and state.
-fn render(request: &Request, filter: Option<&str>, query: &str) -> String {
+fn render(request: &Request, filter: Option<&str>, query: &str) -> Reply {
     let previous: State = request.state.as_deref().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
     let (mut found, mut failed) = (previous.found, previous.failed);
     let mut unreadable = false;
@@ -276,45 +245,41 @@ fn render(request: &Request, filter: Option<&str>, query: &str) -> String {
     }
     let next = previous.round + 1;
     if next < rounds(filter).len() {
-        return serde_json::json!({ "fetch": round_urls(filter, next), "state": fitted_state(next, failed, found) }).to_string();
+        return Reply::continue_with(round_urls(filter, next), fitted_state(next, failed, found));
     }
-    let mut rows: Vec<Row> = sorted(found).iter().take(MAXIMUM_ROWS).map(row).collect();
+    let mut rows: Vec<Item> = sorted(found).iter().take(MAXIMUM_ROWS).map(row).collect();
     if rows.is_empty() {
-        if unreadable { return items(vec![message(UNREADABLE.to_string(), None)]); }
-        if let Some(&status) = failed.first() { return items(vec![message(unavailable(status), None)]); }
-        if query.is_empty() { return items(vec![message(EMPTY_SECTION.to_string(), None)]); }
-        return items(vec![message([NOTHING_FOUND_START, query, NOTHING_FOUND_END].concat(), Some(NOTHING_FOUND_HINT))]);
+        if unreadable { return Reply::items(vec![message(UNREADABLE.to_string(), None)]); }
+        if let Some(&status) = failed.first() { return Reply::items(vec![message(unavailable(status), None)]); }
+        if query.is_empty() { return Reply::items(vec![message(EMPTY_SECTION.to_string(), None)]); }
+        return Reply::items(vec![message([NOTHING_FOUND_START, query, NOTHING_FOUND_END].concat(), Some(NOTHING_FOUND_HINT))]);
     }
     if !failed.is_empty() && rows.len() < MAXIMUM_ROWS {
         let statuses: Vec<String> = failed.iter().map(|status| format!("HTTP {status}")).collect();
         rows.push(message([PARTLY_LOADED_START, &statuses.join(", "), PARTLY_LOADED_END].concat(), None));
     }
-    items(rows)
+    Reply::items(rows)
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD.to_string(), None)]) };
-    let filter = request.filter.as_deref().filter(|id| SECTIONS.iter().any(|(section, ..)| section == id));
+/// Lists the sections for All with nothing typed, plans the first round, then renders each round.
+fn respond(request: &Request) -> Result<Reply, String> {
+    let filter = request.filter().filter(|id| SECTIONS.iter().any(|(section, ..)| section == id));
     let query = request.query.trim().to_lowercase();
-    match request.phase.as_str() {
-        PLAN if filter.is_none() && query.is_empty() => items(overview()),
-        PLAN => serde_json::json!({ "fetch": round_urls(filter, 0) }).to_string(),
-        RENDER => render(&request, filter, &query),
-        _ => items(vec![message(ONLY_LISTS.to_string(), None)]),
-    }
+    Ok(match request.phase {
+        Phase::Plan if filter.is_none() && query.is_empty() => Reply::items(overview()),
+        Phase::Plan => Reply::fetch(round_urls(filter, 0)),
+        Phase::Render => render(request, filter, &query),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::check_manifest;
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const ALL: &str = "all";
@@ -331,8 +296,9 @@ mod tests {
         serde_json::json!({"topicSections":[{"anchor":"Topics","identifiers":identifiers}],"references":references}).to_string()
     }
 
+    /// The JSON Volant reads for a request.
     fn run(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        volant_extension_kit::testing::run(respond, request)
     }
 
     /// Runs every round of a filter and query against fixture pages, as Volant would, and returns the rows.
@@ -370,13 +336,15 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_the_manifest_host() {
+        let mut all = Vec::new();
         for filter in [None, Some("all"), Some("getting-started"), Some("foundations"), Some("patterns"), Some("components"), Some("inputs"), Some("technologies"), Some("bogus")] {
             for round in 0..3 {
                 let urls = round_urls(filter, round);
                 assert!(urls.len() <= 4);
-                for url in urls { assert!(manifest_permits(MANIFEST, &url), "{url}"); }
+                all.extend(urls);
             }
         }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &all);
         assert_eq!(page_url("foundations"), "https://developer.apple.com/tutorials/data/design/human-interface-guidelines/foundations.json");
         assert_eq!(round_urls(Some("components"), 0).len(), 4);
         assert_eq!(round_urls(None, 2).len(), 4);
@@ -452,8 +420,7 @@ mod tests {
         assert_eq!(partly.last().unwrap()["title"], "Some HIG pages did not load (HTTP 503), so this list may be incomplete.");
         let none = all_rounds(None, "qqqq", fixture);
         assert_eq!(none[0]["title"], "No HIG topic matches “qqqq”");
-        assert!(respond(b"{").contains(NOT_UNDERSTOOD));
-        assert!(respond(br#"{"phase":"action","query":"","now":0}"#).contains(ONLY_LISTS));
+        assert_eq!(run(serde_json::json!({"phase":"action","query":"","now":0}))["items"][0]["title"], ONLY_LISTS);
     }
 
     #[test]

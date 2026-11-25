@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.svgl",
   "name": "Svgl",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "module": "svgl.wasm",
   "capabilities": [],
   "hosts": [
@@ -18,7 +18,7 @@
   "mode": "search",
   "placeholder": "Search logos, such as Vercel",
   "timeoutSeconds": 2,
-  "sha256": "6c3d06ed167fd7d94d3a82f69f0bc72fab9c036ccca09f99a8684c0b549ccec5",
+  "sha256": "4754e8423030247dccba1efa72fc5ca8355efefcfb1869c8f82c725b90b9ace8",
   "icon": "icon.webp",
   "iconSha256": "82b7a583321fdca5960173a6d81845299bb175fbaebeb06af2c699bcb6e522ed"
 }

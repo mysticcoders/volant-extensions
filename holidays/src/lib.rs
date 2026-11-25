@@ -13,8 +13,8 @@
 //! into January. When the first word is a country code but the rest matches nothing there, as in
 //! `holidays st patrick` (ST is São Tomé and Príncipe), the whole text filters the owner's country
 //! instead; both are fetched in the same round, at most four requests.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{volant_extension_output, Preferences};
+use serde::Deserialize;
+use volant_extension_kit::{volant_extension, Badge, Item, Phase, Preferences, Reply, Request, Response};
 
 const API: &str = "https://date.nager.at/api/v3/PublicHolidays/";
 const SITE: &str = "https://nagerholidays.com/PublicHoliday/Country/";
@@ -40,8 +40,6 @@ const IN_PREFIX: &str = "in ";
 const DAYS_SUFFIX: &str = " days";
 const SEPARATOR: &str = " · ";
 const REGIONAL: &str = "Regional";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const OK: i64 = 200;
 const NOT_FOUND: i64 = 404;
 const TOO_MANY: i64 = 429;
@@ -55,27 +53,7 @@ const BUSY: &str = "Nager.Date is limiting requests. Try again in a minute.";
 const UNAVAILABLE_PREFIX: &str = "Nager.Date is unavailable (HTTP ";
 const UNAVAILABLE_SUFFIX: &str = "). Try again.";
 const UNREADABLE: &str = "Nager.Date sent a reply Volant could not read.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    now: i64,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response {
-    #[serde(default)]
-    url: String,
-    status: i64,
-    #[serde(default)]
-    body: String,
-}
 
 /// The fields of a Nager.Date holiday this extension reads.
 #[derive(Deserialize)]
@@ -90,24 +68,9 @@ struct Holiday {
 
 fn national() -> bool { true }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a short text Volant shows at the row's end (Volant 0.3.8 and later).
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
-
 /// One explaining row, for an empty list or a failure.
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
+fn message(text: &str) -> Item {
+    Item::titled(text)
 }
 
 /// One way to read the typed text: a country and the text that filters its holidays.
@@ -224,7 +187,7 @@ fn matches(holiday: &Holiday, filter: &str) -> bool {
 /// The upcoming holidays for one reading, or what to say when one of its requests failed. Nager.Date
 /// lists a holiday once per group of regions that keep it, so a repeated name and date shows once,
 /// as Regional only when every entry is.
-fn reading_rows(reading: &Reading, responses: &[Response], now: i64) -> Result<Vec<Row>, String> {
+fn reading_rows(reading: &Reading, responses: &[Response], now: i64) -> Result<Vec<Item>, String> {
     let today = now.div_euclid(SECONDS_PER_DAY);
     let filter = reading.filter.to_lowercase();
     let mut dated: Vec<(i64, i64, Holiday)> = Vec::new();
@@ -247,17 +210,18 @@ fn reading_rows(reading: &Reading, responses: &[Response], now: i64) -> Result<V
         let mut subtitle = when(days, today);
         let local = holiday.local_name.trim();
         if !local.is_empty() && local != holiday.name.trim() { subtitle = format!("{subtitle}{SEPARATOR}{local}"); }
-        Row {
+        Item {
             title: holiday.name,
             subtitle: Some(subtitle),
             url: Some(format!("{SITE}{}{PATH_SEPARATOR}{year}", reading.country)),
-            badges: if holiday.global { Vec::new() } else { vec![Badge { text: REGIONAL.to_string() }] },
+            badges: if holiday.global { Vec::new() } else { vec![Badge::plain(REGIONAL.to_string())] },
+            ..Default::default()
         }
     }).collect())
 }
 
 /// The rows for a render: the first reading with holidays to show, otherwise what the last one says.
-fn render(request: &Request, preferred: &str) -> Vec<Row> {
+fn render(request: &Request, preferred: &str) -> Vec<Item> {
     let readings = readings(&request.query, preferred);
     let mut last = Vec::new();
     for reading in &readings {
@@ -271,27 +235,22 @@ fn render(request: &Request, preferred: &str) -> Vec<Row> {
     last
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
-    let preferred = preferred(&Preferences::from_input(input));
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": plan_urls(&request.query, &preferred, request.now) }).to_string(),
-        RENDER => items(render(&request, &preferred)),
-        _ => items(vec![message(ONLY_LISTS)]),
-    }
+/// Plans the owner's or the typed country's years, then renders its upcoming holidays.
+fn respond(request: &Request) -> Result<Reply, String> {
+    let preferred = preferred(&request.preferences);
+    Ok(match request.phase {
+        Phase::Plan => Reply::fetch(plan_urls(&request.query, &preferred, request.now)),
+        Phase::Render => Reply::items(render(request, &preferred)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     /// 2026-11-06T12:00:00Z, a Friday.
@@ -312,8 +271,9 @@ mod tests {
         {"date":"2026-12-25","localName":"Erster Weihnachtstag","name":"Christmas Day","countryCode":"DE","global":true,"types":["Public"]}]"#;
     const DE_2027: &str = "[]";
 
+    /// The JSON Volant reads for a request.
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn render_rows(query: &str, preferences: serde_json::Value, responses: &[(&str, i64, &str)]) -> Vec<serde_json::Value> {
@@ -355,14 +315,16 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_a_manifest_host() {
+        let mut urls = Vec::new();
         for query in ["", "de", "fr noël", "christmas", "st patrick", "C++ & you?", "zz"] {
             for (now, country) in [(NOVEMBER, "us"), (MARCH, "gb"), (NOVEMBER, "jp")] {
                 let plan = reply(serde_json::json!({"phase":"plan","query":query,"now":now,"preferences":{"country":country}}));
                 let fetch = plan["fetch"].as_array().unwrap();
                 assert!(!fetch.is_empty() && fetch.len() <= 4, "{query}");
-                for url in fetch { assert!(manifest_permits(MANIFEST, url.as_str().unwrap()), "{url}"); }
+                urls.extend(fetch.iter().map(|url| url.as_str().unwrap().to_string()));
             }
         }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
     }
 
     #[test]

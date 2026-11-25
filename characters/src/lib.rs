@@ -8,11 +8,8 @@
 //! HTML entity. Volant trims whitespace from a row's title before showing or copying it, which would
 //! leave a space row empty and drop it, and zero-width characters would show as a blank row. Those
 //! invisible characters instead show and copy their HTML entity, such as `&nbsp;`, and say so.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::volant_extension_output;
+use volant_extension_kit::{volant_extension, Badge, Item, Phase, Reply, Request};
 
-const RENDER: &str = "render";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const NO_MATCH_START: &str = "No character matches “";
 const NO_MATCH_END: &str = "”";
@@ -251,35 +248,16 @@ fn matches_code_point(query: &str, character: &Character) -> bool {
     character.text.chars().next().map(|c| c as u32) == wanted
 }
 
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge with only text. Volant 0.3.8 and later show it in place of the extension's name.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
-
 /// A character's row: the character as its title, so Return copies it, or its entity when invisible.
-fn row(character: &Character) -> Row {
+fn row(character: &Character) -> Item {
     let entity = character.html_entity();
     let mut details = vec![character.name.to_string(), character.code_point(), entity.clone()];
     if character.invisible { details.push(INVISIBLE_HINT.to_string()); }
-    Row {
+    Item {
         title: if character.invisible { entity } else { character.text.to_string() },
         subtitle: Some(details.join(SEPARATOR)),
-        badges: vec![Badge { text: character.group.label().to_string() }],
+        badges: vec![Badge::plain(character.group.label().to_string())],
+        ..Default::default()
     }
 }
 
@@ -297,31 +275,24 @@ pub fn matches(query: &str) -> Vec<&'static Character> {
     found.into_iter().map(|(_, character)| character).take(MAXIMUM_ROWS).collect()
 }
 
-fn message(title: String, subtitle: Option<&str>) -> Vec<Row> {
-    vec![Row { title, subtitle: subtitle.map(str::to_string), ..Default::default() }]
-}
-
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(message(NOT_UNDERSTOOD.to_string(), None)) };
-    if request.phase != RENDER { return items(message(ONLY_LISTS.to_string(), None)); }
+/// Lists the characters matching the typed text, or a row saying none does.
+fn respond(request: &Request) -> Result<Reply, String> {
+    if request.phase != Phase::Render { return Ok(Reply::message(ONLY_LISTS)); }
     let found = matches(&request.query);
     if found.is_empty() {
         let title = [NO_MATCH_START, request.query.trim(), NO_MATCH_END].concat();
-        return items(message(title, Some(NO_MATCH_HINT)));
+        return Ok(Reply::items(vec![Item { subtitle: Some(NO_MATCH_HINT.to_string()), ..Item::titled(title) }]));
     }
-    items(found.into_iter().map(row).collect())
+    Ok(Reply::items(found.into_iter().map(row).collect()))
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use volant_extension_kit::serde_json;
+    use volant_extension_kit::testing::{check_manifest, items, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
@@ -331,8 +302,7 @@ mod tests {
 
     fn reply(query: &str) -> Vec<serde_json::Value> {
         let request = serde_json::json!({"phase":"render","query":query,"now":0});
-        let reply: serde_json::Value = serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap();
-        reply["items"].as_array().unwrap().clone()
+        items(respond, request)
     }
 
     #[test]
@@ -395,9 +365,9 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["title"], "No character matches “zzzz qqq”");
         assert_eq!(rows[0]["subtitle"], NO_MATCH_HINT);
-        let plan: serde_json::Value = serde_json::from_str(&respond(br#"{"phase":"plan","query":"x","now":0}"#)).unwrap();
+        let plan = run(respond, serde_json::json!({"phase":"plan","query":"x","now":0}));
         assert_eq!(plan["items"][0]["title"], ONLY_LISTS);
-        assert!(respond(b"{").contains(NOT_UNDERSTOOD));
+        assert!(volant_extension_kit::handle(b"{", respond).contains("does not understand"));
     }
 
     #[test]
@@ -405,5 +375,6 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
         assert!(manifest.get("hosts").is_none() && manifest.get("permissions").is_none());
         assert_eq!(manifest["mode"], "list");
+        check_manifest(MANIFEST, include_str!("lib.rs"), &[]);
     }
 }

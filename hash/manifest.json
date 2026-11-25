@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.hash",
   "name": "Hash",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "hash.wasm",
   "capabilities": [],
   "output": "items",
@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Type text, or leave empty to use the clipboard",
   "timeoutSeconds": 2,
-  "sha256": "0e1c00c0252e87650e1c638746adc4857fbc362a9f2590746fd0343a11182e30",
+  "sha256": "fb2ceec693fcdd84187e2b7aa38bd6b2f09eaf80aff32f837a6718d2bb55e3ea",
   "icon": "icon.webp",
   "iconSha256": "87d1cf9cb87dc59781fe83562da6f214ba57da4c32c50d726b3c70e70ac3604e"
 }

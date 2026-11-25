@@ -3,8 +3,8 @@
 //! and its stars, pulls and official status as badges. The image named exactly as typed, or else the
 //! top result, comes first with a row whose Return copies its `docker pull` command. Return on an image
 //! opens its Docker Hub page.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{encode_query, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{encode_query, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const SEARCH: &str = "https://hub.docker.com/v2/search/repositories/?page_size=20&query=";
 const OFFICIAL_PAGE: &str = "https://hub.docker.com/_/";
@@ -15,8 +15,6 @@ const COPY_HINT: &str = "Return copies the pull command";
 const OFFICIAL: &str = "Official";
 const PULLS: &str = " pulls";
 const POINTS: &str = "points";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const QUERY_SLOT: &str = "{query}";
 const STATUS_SLOT: &str = "{status}";
 const PROMPT: &str = "Type an image name or keyword, such as postgres.";
@@ -26,7 +24,6 @@ const BUSY: &str = "Docker Hub is busy. Try again in a minute.";
 const UNAVAILABLE: &str = "Docker Hub is unavailable (HTTP {status}). Try again.";
 const UNREADABLE: &str = "Docker Hub sent a reply Volant could not read.";
 const NOTHING: &str = "Docker Hub returned nothing.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const NAME_PUNCTUATION: &str = "._-/";
 const MAXIMUM_QUERY: usize = 200;
@@ -34,18 +31,6 @@ const OK: i64 = 200;
 const UNREACHED: i64 = 0;
 const TOO_MANY: i64 = 429;
 const COMPACT_UNITS: [(u64, &str); 3] = [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")];
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response { status: i64, body: String }
 
 #[derive(Deserialize)]
 struct Page { results: Option<Vec<Repository>> }
@@ -60,33 +45,14 @@ struct Repository {
     is_official: bool,
 }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    symbol: Option<&'static str>,
-    text: String,
-}
-
 /// An image as a row shows it, with its name as `docker pull` takes it.
 struct Image {
     name: String,
-    row: Row,
+    row: Item,
 }
 
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
+fn message(text: &str) -> Item {
+    Item::titled(text)
 }
 
 /// The text to search for: trimmed and at most 200 characters. None when nothing is typed.
@@ -130,22 +96,23 @@ fn image(hit: Repository) -> Option<Image> {
     if name.is_empty() || !name.chars().all(valid) || parts > 2 || name.split('/').any(str::is_empty) { return None; }
     let official = hit.is_official && parts == 1;
     let mut badges = Vec::new();
-    if let Some(stars) = hit.star_count { badges.push(Badge { symbol: Some(POINTS), text: compact(stars) }); }
-    if let Some(pulls) = hit.pull_count { badges.push(Badge { symbol: None, text: format!("{}{PULLS}", compact(pulls)) }); }
-    if official { badges.push(Badge { symbol: None, text: OFFICIAL.to_string() }); }
+    if let Some(stars) = hit.star_count { badges.push(Badge::new(POINTS, compact(stars))); }
+    if let Some(pulls) = hit.pull_count { badges.push(Badge::plain(format!("{}{PULLS}", compact(pulls)))); }
+    if official { badges.push(Badge::plain(OFFICIAL.to_string())); }
     let page = if official { OFFICIAL_PAGE } else { PAGE };
-    let row = Row {
+    let row = Item {
         title: name.clone(),
         subtitle: hit.short_description.map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|text| !text.is_empty()),
         url: Some(format!("{page}{name}")),
         badges,
+        ..Default::default()
     };
     Some(Image { name, row })
 }
 
 /// The rows for a search reply: the image named as typed (or the top result) and its pull command,
 /// then the rest in Docker Hub's order.
-fn render(request: &Request, text: &str) -> Vec<Row> {
+fn render(request: &Request, text: &str) -> Vec<Item> {
     let Some(response) = request.responses.first() else { return vec![message(NOTHING)] };
     if response.status != OK { return vec![message(&failure(response.status))]; }
     let Ok(page) = serde_json::from_str::<Page>(&response.body) else { return vec![message(UNREADABLE)] };
@@ -157,33 +124,28 @@ fn render(request: &Request, text: &str) -> Vec<Row> {
         let exact = images.remove(index);
         images.insert(0, exact);
     }
-    let pull = Row { title: format!("{PULL}{}", images[0].name), subtitle: Some(COPY_HINT.to_string()), ..Default::default() };
-    let mut rows: Vec<Row> = images.into_iter().map(|image| image.row).collect();
+    let pull = Item { title: format!("{PULL}{}", images[0].name), subtitle: Some(COPY_HINT.to_string()), ..Default::default() };
+    let mut rows: Vec<Item> = images.into_iter().map(|image| image.row).collect();
     rows.insert(1, pull);
     rows
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
-    let Some(text) = search_text(&request.query) else { return items(vec![message(PROMPT)]) };
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": [url_for(&text)] }).to_string(),
-        RENDER => items(render(&request, &text)),
-        _ => items(vec![message(ONLY_LISTS)]),
-    }
+/// Handles one request: the search URL to fetch when planning, the images it found when rendering.
+fn respond(request: &Request) -> Result<Reply, String> {
+    let Some(text) = search_text(&request.query) else { return Ok(Reply::message(PROMPT)) };
+    Ok(match request.phase {
+        Phase::Plan => Reply::fetch(vec![url_for(&text)]),
+        Phase::Render => Reply::items(render(request, &text)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const PAGE_BODY: &str = r#"{"count":4,"next":"","previous":"","results":[
@@ -194,7 +156,7 @@ mod tests {
     ]}"#;
 
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn rendered(query: &str, status: i64, body: &str) -> Vec<serde_json::Value> {
@@ -209,9 +171,11 @@ mod tests {
 
     #[test]
     fn queries_become_encoded_search_urls_on_the_manifest_host() {
-        for query in ["postgres", "grafana/grafana", "node 22", "a&b=c", "<script>", "#hash", "100%", "crème", "🐳", &"x".repeat(500)] {
-            let url = url_for(&search_text(query).unwrap());
-            assert!(manifest_permits(MANIFEST, &url), "{url}");
+        let long = "x".repeat(500);
+        let urls: Vec<String> = ["postgres", "grafana/grafana", "node 22", "a&b=c", "<script>", "#hash", "100%", "crème", "🐳", &long]
+            .iter().map(|query| url_for(&search_text(query).unwrap())).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
+        for url in &urls {
             assert!(!url.contains(' ') && !url.contains('#'), "{url}");
         }
         assert_eq!(url_for("grafana/grafana"), "https://hub.docker.com/v2/search/repositories/?page_size=20&query=grafana%2Fgrafana");

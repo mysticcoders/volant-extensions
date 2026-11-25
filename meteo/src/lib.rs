@@ -5,8 +5,8 @@
 //! current-conditions row also carries a `forecast` card with an hourly strip, which Volant 0.4.1 and
 //! later draw under the search field; earlier versions ignore it and show the rows.
 use serde::Deserialize;
-use serde_json::{json, Value};
-use volant_extension_kit::{encode_query, parse_rfc3339, volant_extension_output, Item, Location, Reply, Request};
+use volant_extension_kit::{encode_query, parse_rfc3339, volant_extension, Item, Location, Reply, Request};
+use volant_extension_kit::{Forecast as Card, ForecastDay as CardDay, ForecastHour as CardHour};
 
 const GEOCODE: &str = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=";
 const FORECAST: &str = "https://api.open-meteo.com/v1/forecast";
@@ -223,10 +223,10 @@ fn place_query(query: &str) -> &str {
 fn plan(request: &Request) -> Result<Reply, String> {
     let query = place_query(&request.query);
     if !query.is_empty() {
-        return Ok(Reply::Continue(vec![geocode_url(query)], GEOCODE_STATE.to_string()));
+        return Ok(Reply::continue_with(vec![geocode_url(query)], GEOCODE_STATE));
     }
     let location = request.location.ok_or(USAGE)?;
-    Ok(Reply::Continue(vec![forecast_url(location)], format!("{FORECAST_STATE}{HERE}")))
+    Ok(Reply::continue_with(vec![forecast_url(location)], format!("{FORECAST_STATE}{HERE}")))
 }
 
 /// A later round: turns a place lookup into a forecast request, or a forecast into rows.
@@ -240,11 +240,16 @@ fn render(request: &Request) -> Result<Reply, String> {
         let places: Places = serde_json::from_str(&response.body).map_err(|_| UNREADABLE.to_string())?;
         let place = places.results.first().ok_or_else(|| no_place(place_query(&request.query)))?;
         let location = Location { latitude: place.latitude, longitude: place.longitude };
-        return Ok(Reply::Continue(vec![forecast_url(location)], format!("{FORECAST_STATE}{}", place_label(place))));
+        return Ok(Reply::continue_with(vec![forecast_url(location)], format!("{FORECAST_STATE}{}", place_label(place))));
     }
-    let label = state.strip_prefix(FORECAST_STATE).unwrap_or(HERE);
+    let labeled = state.strip_prefix(FORECAST_STATE);
+    let label = labeled.unwrap_or(HERE);
     let forecast: Forecast = serde_json::from_str(&response.body).map_err(|_| UNREADABLE.to_string())?;
-    Ok(Reply::Items(rows(label, &forecast, request.uses_us_units())))
+    let mut items = rows(label, &forecast, request.uses_us_units());
+    if let (Some(label), Some(_)) = (labeled, &forecast.current) {
+        items[0].forecast = card(label, &forecast);
+    }
+    Ok(Reply::items(items))
 }
 
 /// The current-conditions row followed by one row per forecast day.
@@ -289,78 +294,59 @@ fn rows(label: &str, forecast: &Forecast, us: bool) -> Vec<Item> {
 
 /// The weather card for a forecast: current conditions, today's range, the hours from the current
 /// hour on and each day, in Celsius and the place's own times. None when there is nothing to draw.
-fn card(label: &str, forecast: &Forecast) -> Option<Value> {
+fn card(label: &str, forecast: &Forecast) -> Option<Card> {
     let current = forecast.current.as_ref();
     let daily = forecast.daily.as_ref();
     let now_hour = current.and_then(|current| current.time.as_deref()).and_then(|time| time.get(..HOUR_PREFIX));
-    let hours: Vec<Value> = forecast.hourly.as_ref().map(|hourly| {
+    let hours: Vec<CardHour> = forecast.hourly.as_ref().map(|hourly| {
         hourly.time.iter().enumerate()
             .filter(|(_, time)| now_hour.map_or(true, |now| time.get(..HOUR_PREFIX).map_or(false, |hour| hour >= now)))
             .filter_map(|(index, time)| {
                 let celsius = hourly.temperature_2m.get(index).copied().flatten()?;
                 let day = hourly.is_day.get(index).copied().flatten() != Some(0);
-                Some(json!({"time": time, "temperature": celsius, "symbol": symbol(hourly.weather_code.get(index).copied().flatten(), day)}))
+                Some(CardHour { time: time.clone(), temperature: celsius, symbol: symbol(hourly.weather_code.get(index).copied().flatten(), day) })
             })
             .take(CARD_HOURS).collect()
     }).unwrap_or_default();
-    let days: Vec<Value> = daily.map(|daily| {
+    let days: Vec<CardDay> = daily.map(|daily| {
         daily.time.iter().enumerate().filter_map(|(index, date)| {
             let high = daily.temperature_2m_max.get(index).copied().flatten()?;
             let low = daily.temperature_2m_min.get(index).copied().flatten()?;
-            Some(json!({"date": date, "high": high, "low": low, "symbol": symbol(daily.weather_code.get(index).copied().flatten(), true)}))
+            Some(CardDay { date: date.clone(), high, low, symbol: symbol(daily.weather_code.get(index).copied().flatten(), true) })
         }).collect()
     }).unwrap_or_default();
     let temperature = current.and_then(|current| current.temperature_2m);
     if temperature.is_none() && hours.is_empty() && days.is_empty() { return None; }
     let code = current.and_then(|current| current.weather_code);
-    Some(json!({
-        "place": label,
-        "condition": current.map(|_| condition(code)),
-        "symbol": current.and_then(|current| symbol(code, current.is_day != Some(0))),
-        "temperature": temperature,
-        "high": daily.and_then(|daily| daily.temperature_2m_max.first().copied().flatten()),
-        "low": daily.and_then(|daily| daily.temperature_2m_min.first().copied().flatten()),
-        "hours": hours,
-        "days": days,
-    }))
+    Some(Card {
+        place: label.to_string(),
+        condition: current.map(|_| condition(code).to_string()),
+        symbol: current.and_then(|current| symbol(code, current.is_day != Some(0))),
+        temperature,
+        high: daily.and_then(|daily| daily.temperature_2m_max.first().copied().flatten()),
+        low: daily.and_then(|daily| daily.temperature_2m_min.first().copied().flatten()),
+        hours,
+        days,
+    })
 }
 
+/// Plans the first round, or renders a later one.
 fn handle(request: &Request) -> Result<Reply, String> {
     if request.is_plan() { plan(request) } else { render(request) }
 }
 
-/// The kit's reply, with the weather card added to the current-conditions row when the request
-/// renders a forecast that has one.
-fn respond(input: &[u8]) -> String {
-    let output = volant_extension_kit::handle(input, handle);
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return output };
-    let label = match request.state.as_deref().and_then(|state| state.strip_prefix(FORECAST_STATE)) {
-        Some(label) if !request.is_plan() => label,
-        _ => return output,
-    };
-    let forecast = match request.responses.first() {
-        Some(response) if response.status == 200 => serde_json::from_str::<Forecast>(&response.body).ok(),
-        _ => None,
-    };
-    let (Some(forecast), Ok(mut reply)) = (forecast, serde_json::from_str::<Value>(&output)) else { return output };
-    let (Some(card), Some(first)) = (card(label, &forecast), reply.pointer_mut("/items/0")) else { return output };
-    if forecast.current.is_none() { return output; }
-    first["forecast"] = card;
-    reply.to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(handle);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::{handle as run, manifest_permits};
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
     /// Runs the handler on a request the way Volant would, and parses the reply.
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&run(request.to_string().as_bytes(), handle)).unwrap()
+        run(handle, request)
     }
 
     const FORECAST_BODY: &str = r#"{"current":{"temperature_2m":22.9,"apparent_temperature":22.3,"weather_code":2,"wind_speed_10m":16.1},
@@ -370,9 +356,7 @@ mod tests {
     #[test]
     fn every_planned_url_is_on_a_manifest_host() {
         let here = Location { latitude: 37.8, longitude: -122.3 };
-        for url in [forecast_url(here), geocode_url("São Paulo & more")] {
-            assert!(manifest_permits(MANIFEST, &url), "{url}");
-        }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &[forecast_url(here), geocode_url("São Paulo & more")]);
     }
 
     #[test]
@@ -439,11 +423,6 @@ mod tests {
         assert_eq!(value["items"][0]["symbol"], "moon");
     }
 
-    /// Runs the module's own entry point, as the built module answers Volant.
-    fn respond_json(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
-    }
-
     const HOURLY_BODY: &str = r#"{"current":{"time":"2026-11-14T09:45","temperature_2m":13.2,"weather_code":3,"is_day":1},
         "daily":{"time":["2026-11-14","2026-11-15"],"weather_code":[3,61],"temperature_2m_max":[19.0,17.0],"temperature_2m_min":[9.0,8.0]},
         "hourly":{"time":["2026-11-14T08:00","2026-11-14T09:00","2026-11-14T10:00","2026-11-14T22:00"],
@@ -451,7 +430,7 @@ mod tests {
 
     #[test]
     fn a_forecast_adds_a_card_to_the_current_row() {
-        let value = respond_json(serde_json::json!({"phase":"render","query":"tokyo","now":0,"units":"us","state":"forecast:Tokyo, Japan","responses":[{"url":"u","status":200,"body":HOURLY_BODY}]}));
+        let value = reply(serde_json::json!({"phase":"render","query":"tokyo","now":0,"units":"us","state":"forecast:Tokyo, Japan","responses":[{"url":"u","status":200,"body":HOURLY_BODY}]}));
         let card = &value["items"][0]["forecast"];
         assert_eq!(value["items"][0]["title"], "Tokyo, Japan · 56° · Overcast");
         assert_eq!(card["place"], "Tokyo, Japan");
@@ -469,11 +448,11 @@ mod tests {
 
     #[test]
     fn plans_failures_and_lookups_carry_no_card() {
-        let plan = respond_json(serde_json::json!({"phase":"plan","query":"in tokyo","now":0}));
+        let plan = reply(serde_json::json!({"phase":"plan","query":"in tokyo","now":0}));
         assert!(plan["fetch"][0].as_str().unwrap().ends_with("&name=tokyo"));
-        let busy = respond_json(serde_json::json!({"phase":"render","query":"","now":0,"state":"forecast:Paris","responses":[{"url":"u","status":429,"body":"{}"}]}));
+        let busy = reply(serde_json::json!({"phase":"render","query":"","now":0,"state":"forecast:Paris","responses":[{"url":"u","status":429,"body":"{}"}]}));
         assert!(busy["items"][0].get("forecast").is_none());
-        let older = respond_json(serde_json::json!({"phase":"render","query":"","now":0,"state":"forecast:Paris","responses":[{"url":"u","status":200,"body":FORECAST_BODY}]}));
+        let older = reply(serde_json::json!({"phase":"render","query":"","now":0,"state":"forecast:Paris","responses":[{"url":"u","status":200,"body":FORECAST_BODY}]}));
         assert_eq!(older["items"][0]["forecast"]["hours"], serde_json::json!([]));
         assert_eq!(older["items"][0]["forecast"]["days"].as_array().unwrap().len(), 2);
     }

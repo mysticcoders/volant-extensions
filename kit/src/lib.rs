@@ -11,7 +11,7 @@
 //! ```
 //!
 //! [`Request`] carries every field Volant sends, including the dropdown `filter`, the owner's
-//! `preferences`, the `clipboard` and `raw` for anything newer, and [`Item`] every row field Volant
+//! `preferences`, the `clipboard` and `raw_value()` for anything newer, and [`Item`] every row field Volant
 //! reads, so an extension never parses its input or its output itself. [`testing`] checks an extension
 //! against its manifest, and [`reader`] keeps the pins, hidden stories and read state the readers save.
 //! `serde` and `serde_json` are re-exported for extensions that need no derives of their own.
@@ -30,6 +30,7 @@ const HTTPS: &str = "https://";
 const HTTP: &str = "http://";
 const JUST_NOW: &str = "just now";
 const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand";
+const NOT_AN_OBJECT: &str = "expected a JSON object";
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
@@ -40,8 +41,13 @@ const AGE_UNITS: [(i64, &str); 4] = [(YEAR, "y"), (DAY, "d"), (HOUR, "h"), (MINU
 /// error or an empty reply becomes a single row explaining it, so the launcher always has something
 /// to show.
 pub fn handle(input: &[u8], handler: fn(&Request) -> Result<Reply, String>) -> String {
-    let decoded = serde_json::from_slice::<serde_json::Value>(input)
-        .and_then(|raw| serde_json::from_value::<Request>(raw.clone()).map(|request| Request { raw, ..request }));
+    let is_object = input.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{');
+    let decoded = if is_object {
+        serde_json::from_slice::<Request>(input)
+            .map(|request| Request { raw: String::from_utf8_lossy(input).into_owned(), ..request }).map_err(|error| error.to_string())
+    } else {
+        Err(NOT_AN_OBJECT.to_string())
+    };
     let reply = match decoded {
         Ok(request) => handler(&request).unwrap_or_else(Reply::message),
         Err(error) => Reply::message(format!("{NOT_UNDERSTOOD}: {error}")),
@@ -62,6 +68,7 @@ macro_rules! volant_extension {
         }
 
         #[no_mangle]
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         pub extern "C" fn run(ptr: *const u8, len: usize) -> *const u8 {
             let input = unsafe { std::slice::from_raw_parts(ptr, len) };
             let output = $crate::handle(input, $handler);
@@ -99,7 +106,7 @@ pub fn manifest_permits(manifest: &str, url: &str) -> bool {
 /// The host of an http or https URL without a leading "www.", for showing where a link goes.
 pub fn domain(url: &str) -> Option<String> {
     let rest = url.strip_prefix(HTTPS).or_else(|| url.strip_prefix(HTTP))?;
-    let host = rest.split(['/', '?', '#']).next()?.split('@').last()?.split(':').next()?;
+    let host = rest.split(['/', '?', '#']).next()?.split('@').next_back()?.split(':').next()?;
     if host.is_empty() { return None; }
     Some(host.trim_start_matches("www.").to_lowercase())
 }
@@ -153,12 +160,13 @@ mod tests {
     #[test]
     fn handle_keeps_the_raw_request_and_turns_errors_into_rows() {
         fn echo(request: &Request) -> Result<Reply, String> {
-            Ok(Reply::message(request.raw["future"].as_str().unwrap_or("none")))
+            Ok(Reply::message(request.raw_value()["future"].as_str().unwrap_or("none")))
         }
         fn fail(_: &Request) -> Result<Reply, String> { Err("Broken".into()) }
         assert_eq!(handle(br#"{"phase":"render","future":"kept"}"#, echo), r#"{"items":[{"title":"kept"}]}"#);
         assert_eq!(handle(br#"{"phase":"render"}"#, fail), r#"{"items":[{"title":"Broken"}]}"#);
         assert!(handle(b"not json", echo).contains("does not understand"));
+        assert!(handle(b"[]", echo).contains("expected a JSON object"));
     }
 
     #[test]
@@ -200,29 +208,4 @@ mod tests {
     fn queries_are_percent_encoded() {
         assert_eq!(encode_query("rust & wasm"), "rust%20%26%20wasm");
     }
-}
-
-/// Exports `alloc` and `run` for ABI 1 around a function that turns the raw request into the reply
-/// text, for an extension that adds to the JSON [`handle`] produces.
-#[macro_export]
-macro_rules! volant_extension_output {
-    ($respond:path) => {
-        #[no_mangle]
-        pub extern "C" fn alloc(len: usize) -> *mut u8 {
-            let mut buffer = vec![0u8; len.max(1)].into_boxed_slice();
-            let ptr = buffer.as_mut_ptr();
-            std::mem::forget(buffer);
-            ptr
-        }
-
-        #[no_mangle]
-        pub extern "C" fn run(ptr: *const u8, len: usize) -> *const u8 {
-            let input = unsafe { std::slice::from_raw_parts(ptr, len) };
-            let output: String = $respond(input);
-            let mut record = Vec::with_capacity(4 + output.len());
-            record.extend_from_slice(&(output.len() as u32).to_le_bytes());
-            record.extend_from_slice(output.as_bytes());
-            Box::leak(record.into_boxed_slice()).as_ptr()
-        }
-    };
 }

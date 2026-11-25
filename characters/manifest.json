@@ -2,14 +2,14 @@
   "abiVersion": 1,
   "id": "community.volant.characters",
   "name": "Characters",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "characters.wasm",
   "capabilities": [],
   "output": "items",
   "mode": "list",
   "placeholder": "Search characters, such as em dash",
   "timeoutSeconds": 2,
-  "sha256": "e24f419db2767f54f4d0186e8324b0626f59891351c6a2fc06f8b3ac83cd53be",
+  "sha256": "1b3ad7acc89ca5bda78a9eb31d7f26e9f200ebaac32318f556534395a638fdc4",
   "icon": "icon.webp",
   "iconSha256": "616bee847ad38163b25c54a000f6527b1b3e6d7c808ae2b0c885bf5eb7efdd14"
 }

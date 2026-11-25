@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.fonts",
   "name": "Google Fonts",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "fonts.wasm",
   "capabilities": [],
   "hosts": [
@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Search fonts, such as Inter",
   "timeoutSeconds": 2,
-  "sha256": "cc379b95940942345f08a8d8989f1ec6c45f283459ffe07bfd278e8d2ad5d2a3",
+  "sha256": "7036596672483c9adcd490967e4f3b624d2f4b59563f56098f50314668816410",
   "filters": [
     {
       "id": "all",
