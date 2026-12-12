@@ -80,7 +80,11 @@ struct Summary {
 }
 
 #[derive(Deserialize)]
-struct Overall { description: String }
+struct Overall {
+    description: String,
+    #[serde(default)]
+    indicator: String,
+}
 
 #[derive(Deserialize)]
 struct Component {
@@ -112,6 +116,48 @@ struct Row {
     url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     badges: Vec<Badge>,
+    /// How the row reads at a glance; Volant 0.4.15 and later draw it as a colored dot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tone: Option<&'static str>,
+}
+
+const POSITIVE: &str = "positive";
+const WARNING: &str = "warning";
+const CRITICAL: &str = "critical";
+const INFO: &str = "info";
+
+/// A page's overall indicator as a tone: `none` is all well, `minor` a warning, `major` and `critical`
+/// critical, `maintenance` information; anything else has no tone.
+fn indicator_tone(indicator: &str) -> Option<&'static str> {
+    match indicator {
+        "none" => Some(POSITIVE),
+        "minor" => Some(WARNING),
+        "major" | "critical" => Some(CRITICAL),
+        "maintenance" => Some(INFO),
+        _ => None,
+    }
+}
+
+/// An open incident's tone from its impact; maintenance is information, and an incident with no stated
+/// impact is a warning.
+fn incident_tone(impact: Option<&str>, maintenance: bool) -> &'static str {
+    if maintenance { return INFO; }
+    match impact {
+        Some("major") | Some("critical") => CRITICAL,
+        Some("maintenance") => INFO,
+        _ => WARNING,
+    }
+}
+
+/// A component's tone from its status.
+fn component_tone(status: &str) -> Option<&'static str> {
+    match status {
+        OPERATIONAL => Some(POSITIVE),
+        "degraded_performance" | "partial_outage" => Some(WARNING),
+        "major_outage" => Some(CRITICAL),
+        "under_maintenance" => Some(INFO),
+        _ => None,
+    }
 }
 
 /// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
@@ -183,7 +229,8 @@ fn service_row(name: &str, page: &str, summary: &Summary, open: usize, maintenan
     if open > 0 { badges.push(Badge::text(count(open, INCIDENT, INCIDENTS))); }
     if maintenance > 0 { badges.push(Badge::text(MAINTENANCE.to_string())); }
     if affected > 0 { badges.push(Badge::text(format!("{affected} {AFFECTED}"))); }
-    Row { title: name.to_string(), subtitle: Some(summary.status.description.clone()), url: Some(page.to_string()), badges }
+    Row { title: name.to_string(), subtitle: Some(summary.status.description.clone()), url: Some(page.to_string()), badges,
+          tone: indicator_tone(&summary.status.indicator) }
 }
 
 /// A row for an open incident or maintenance: the service and its stage, with its impact (for an
@@ -209,6 +256,7 @@ fn incident_row(service: &str, page: &str, incident: &Incident, maintenance: boo
         }),
         url: Some(link),
         badges,
+        tone: Some(incident_tone(incident.impact.as_deref(), maintenance)),
     }
 }
 
@@ -218,6 +266,7 @@ fn component_row(service: &str, page: &str, component: &Component) -> Row {
         title: component.name.clone(),
         subtitle: Some(format!("{service}{SEPARATOR}{}", humanize(&component.status))),
         url: Some(page.to_string()),
+        tone: component_tone(&component.status),
         ..Default::default()
     }
 }
@@ -364,6 +413,19 @@ mod tests {
         assert_eq!(rows[4]["subtitle"], "GitHub · Maintenance · In progress");
         assert_eq!(rows[4]["badges"], serde_json::json!([{"symbol":"time","text":"20h ago"}]), "Maintenance has no impact badge");
         for row in &rows { assert!(is_status_link(row["url"].as_str().unwrap()), "{row}"); }
+        let tones: Vec<Option<&str>> = rows.iter().map(|row| row.get("tone").and_then(|tone| tone.as_str())).collect();
+        assert_eq!(tones, [Some("positive"), Some("positive"), Some("warning"), Some("warning"), Some("info"), Some("positive")],
+            "The overall indicator, the incident's impact and maintenance each give a row its tone");
+    }
+
+    #[test]
+    fn components_and_failures_carry_their_own_tones() {
+        assert_eq!(component_tone("major_outage"), Some(CRITICAL));
+        assert_eq!(component_tone("under_maintenance"), Some(INFO));
+        assert_eq!(indicator_tone("critical"), Some(CRITICAL));
+        assert_eq!(indicator_tone("unknown"), None);
+        let rows = render_rows("", [(200, CALM), (0, ""), (200, CALM), (200, CALM)]);
+        assert!(rows[1].get("tone").is_none(), "A page that didn't answer says nothing about the service");
     }
 
     #[test]
