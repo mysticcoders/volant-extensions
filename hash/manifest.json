@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Type text, or leave empty to use the clipboard",
   "timeoutSeconds": 2,
-  "sha256": "c49040522b74a14eb70a6d3c744f170d8e69d9a240ef522158e26dadfa602723",
+  "sha256": "0e1c00c0252e87650e1c638746adc4857fbc362a9f2590746fd0343a11182e30",
   "icon": "icon.webp",
   "iconSha256": "87d1cf9cb87dc59781fe83562da6f214ba57da4c32c50d726b3c70e70ac3604e"
 }

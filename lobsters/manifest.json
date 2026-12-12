@@ -10,7 +10,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "60f14604196dc3f54ca64245a97430dc7110be01c3e8593774755bdfa1e8c3d1",
+  "sha256": "046d95af84fd25164d6dde543300dd149b3f8e578b1c96f4c4a1bd9ff9be316d",
   "icon": "icon.webp",
   "iconSha256": "b4da99fe68c508ac4e5a4a7a3c4401a7eb8c0f91ecdb19111916346e58dfbb11",
   "storage": true

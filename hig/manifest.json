@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Search the Human Interface Guidelines",
   "timeoutSeconds": 2,
-  "sha256": "48454e0d7ebb21dec6efc06b49bdb99cd5b4f970ae94f75912f88b0e94bd823d",
+  "sha256": "d71b3c6d5afce6b583c57d3f78d80c1404071d751a0401acd837333917824ce3",
   "filters": [
     {
       "id": "all",
