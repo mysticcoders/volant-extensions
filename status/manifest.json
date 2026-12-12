@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.status",
   "name": "Service Status",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "status.wasm",
   "capabilities": [],
   "hosts": [
@@ -15,7 +15,15 @@
   "mode": "list",
   "placeholder": "Filter services and components",
   "timeoutSeconds": 2,
-  "sha256": "e7b73408d0e90130cb08c41c5b7f1ebdb64a2d4ef4d3a013296aa1a38d54a3de",
+  "sha256": "371525f66ac02d6cb32c8fe77c2f26dd895bf6690345c2780e4487f2c32c1e80",
   "icon": "icon.webp",
-  "iconSha256": "9c1ea8c788c36dc5cbbddac61d421e0e5e662693a69c53344e0170a0f40da411"
+  "iconSha256": "9c1ea8c788c36dc5cbbddac61d421e0e5e662693a69c53344e0170a0f40da411",
+  "widgets": [
+    {
+      "name": "services",
+      "title": "Service Status",
+      "intervalMinutes": 5,
+      "color": "green"
+    }
+  ]
 }

@@ -179,6 +179,27 @@ and opening a row with `onOpen` sends `{"phase":"opened","item":…}`; neither f
 `{"storage":…}` saves it and Volant runs the list again. `kit::reader` implements the pins, hidden
 stories and domains, and read state both readers use, with every list capped well under the limit.
 
+## Widgets and row tones
+
+A list extension can offer up to two widgets for the row above Volant's launcher results (Volant 0.4.15
+and later). A widget is the extension's own list for a query, drawn by Volant as a card: the same module,
+hosts and approvals as running it, so it asks for no new access and needs no new code.
+
+```json
+"widgets": [{ "name": "services", "title": "Service Status", "query": "", "intervalMinutes": 5, "color": "green" }]
+```
+
+`name` is lowercase letters, digits and `-`; `title` is at most 40 characters; `query` is what the list
+runs with (empty for the default list); `intervalMinutes` is how often it refreshes while the launcher is
+open, never less than 5 (default 15); `color` is one of red, orange, yellow, green, mint, teal, cyan, blue,
+indigo, purple, pink or gray. A card shows each row's title, subtitle and first badge, and Return or a
+⌘-number opens the row's `url`.
+
+A row may carry a `tone`: `positive`, `warning`, `critical` or `info`. Volant draws it as a green, orange,
+red or blue dot in widgets. Say what the row means, not which color to paint; an unknown tone is dropped.
+Service Status gives each service the tone of its page's overall indicator and each incident the tone of
+its impact.
+
 ## Preferences
 
 A list extension can declare settings the owner chooses in Volant's Settings › Extensions ›
