@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.docker",
   "name": "Docker Hub",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "module": "docker.wasm",
   "capabilities": [],
   "hosts": [
@@ -10,7 +10,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "9fcba634fb6cd9152a56169dddcccd5b53c495d1ec3f40274e1fc66c53a93971",
+  "sha256": "4d3499f3cfbfdb80d4ebf3cb5763f6f2ce3fcf527b2e27fd190fda5e4c5fb5eb",
   "icon": "icon.webp",
   "iconSha256": "7d25521c2b2a4da3c80f0bfc894f38ed13cc2f7e5d24af45f9e524a863131088",
   "mode": "search",

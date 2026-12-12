@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.favicon",
   "name": "Get Favicon",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "module": "favicon.wasm",
   "capabilities": [],
   "hosts": [
@@ -17,7 +17,7 @@
   "mode": "search",
   "placeholder": "Type a domain or URL, such as apple.com",
   "timeoutSeconds": 2,
-  "sha256": "b7f9ccc491e48aa979897637c389f9a968028d17bbf4383710bfc38a6b5cc951",
+  "sha256": "75a09cb9011c2852006ee887d31a84440ace034cf7e6d41e4812c2de94c9fcf7",
   "icon": "icon.webp",
   "iconSha256": "0effb76dd13f7c65772cae636be4c8de95e2412f1390acfe2af64848fd55df91"
 }

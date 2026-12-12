@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.hig",
   "name": "Apple HIG",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "module": "hig.wasm",
   "capabilities": [],
   "hosts": [
@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Search the Human Interface Guidelines",
   "timeoutSeconds": 2,
-  "sha256": "c23c276f77458ac7ef58681534f2ec2141c74190f06c4e6cea218c3234a8aa72",
+  "sha256": "d71b3c6d5afce6b583c57d3f78d80c1404071d751a0401acd837333917824ce3",
   "filters": [
     {
       "id": "all",

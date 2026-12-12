@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.github",
   "name": "GitHub",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "module": "github.wasm",
   "capabilities": [],
   "hosts": [
@@ -20,7 +20,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "26fa19ca2de1f500091af1fb2ab5908d22e3753231a9a43c8b38b3182564465e",
+  "sha256": "0533b060263707004b8e5d2cc697252de6403b490e76d16380b88340e25e12f9",
   "icon": "icon.webp",
   "iconSha256": "9303e582d036e2ae9c1b84c4ccea1a1a4af99a38c6b22d34d3e20bd0e74f6b36",
   "mode": "list",
