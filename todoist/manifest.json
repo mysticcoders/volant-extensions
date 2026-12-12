@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.todo",
   "name": "Todoist",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "module": "todoist.wasm",
   "capabilities": [],
   "hosts": [
@@ -23,7 +23,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "33a8788fc4e511e672e18b11378e83158b1336dcfab23122c2320b3fbc49dc5b",
+  "sha256": "80bca877ce1834525c234f08fa4acffcde97359917a002e34dfa37301f022644",
   "icon": "icon.webp",
   "iconSha256": "ef7912b11c9fa36ffe06aefa3f45f5b974b12ecc3098ab8c5d2e739bd7f1a9f0"
 }

@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.hn",
   "name": "Hacker News",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "module": "hackernews.wasm",
   "capabilities": [],
   "hosts": [
@@ -10,7 +10,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "fcd90200bdab1f99ae4c7b2fe709eb1fbc64d5c7fe6bdaec086c1468092a79c9",
+  "sha256": "d190bbcf4330bb7dc151db8be1e9db17f4af3e4e2e2fbe655051485c929c143a",
   "icon": "icon.webp",
   "iconSha256": "5825e955d26f1a35304414f5984a9a7871621311ead9e9fc2ca43600ef54663b",
   "storage": true,
