@@ -55,6 +55,10 @@ pub struct Request {
     pub preferences: Preferences,
     /// The clipboard's text, for a manifest that declares the `clipboard` permission.
     pub clipboard: Option<String>,
+    // Volant 0.4.16 and later also send `servers`: the owner's address for each server the manifest
+    // declares, by id, such as `{"home": "https://ha.example.com:8123"}`. It is read through
+    // `raw_value()` rather than kept as a field, because a new field here changes every extension's
+    // module bytes, which would publish an update for each.
     /// The request's JSON text as Volant sent it; read it with [`Request::raw_value`].
     #[serde(skip)]
     pub raw: String,
@@ -314,10 +318,12 @@ pub struct ForecastDay {
     pub symbol: Option<String>,
 }
 
-/// A request that changes something, such as adding or completing a task. Volant sends it only from
-/// the `action` phase, which the owner starts by choosing a row or an action, and only to a host the
-/// manifest declares. A secret the manifest declares for that host is added by Volant as a header;
-/// the module never sees it.
+/// A request with a method and a JSON body. A POST that changes something, such as adding or completing
+/// a task, is sent only from the `action` phase, which the owner starts by choosing a row or an action,
+/// to a declared host or one of the owner's servers. From `plan` and `render`, Volant 0.4.16 and later
+/// send a POST only to one of a server's declared `readPaths`, such as Home Assistant's `/api/template`.
+/// A secret the manifest declares for that host or server is added by Volant as a header; the module
+/// never sees it.
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct Submission {
     pub url: String,
@@ -424,8 +430,8 @@ mod tests {
     use super::*;
 
     const VOLANT_NETWORK: &str = "../../volant/Core/Sources/VolantCore/Extensions/ExtensionNetwork.swift";
-    const REQUEST_FIELDS: [&str; 13] = ["phase", "query", "now", "responses", "storage", "action", "item", "state", "units",
-                                         "location", "filter", "preferences", "clipboard"];
+    const REQUEST_FIELDS: [&str; 14] = ["phase", "query", "now", "responses", "storage", "action", "item", "state", "units",
+                                         "location", "filter", "preferences", "clipboard", "servers"];
     const ITEM_FIELDS: [&str; 14] = ["title", "subtitle", "url", "secondaryURL", "secondaryTitle", "actions", "onOpen",
                                       "primaryAction", "symbol", "badges", "copy", "image", "forecast", "tone"];
     const REPLY_FIELDS: [&str; 4] = ["items", "storage", "notice", "text"];

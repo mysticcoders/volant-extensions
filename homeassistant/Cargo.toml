@@ -1,0 +1,14 @@
+[package]
+name = "volant-homeassistant"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+volant-extension-kit = { path = "../kit" }
+
+serde.workspace = true
+serde_json.workspace = true
