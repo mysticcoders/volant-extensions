@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.stackoverflow",
   "name": "Stack Overflow",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "stackoverflow.wasm",
   "capabilities": [],
   "hosts": [
@@ -12,7 +12,7 @@
   "mode": "search",
   "placeholder": "Search Stack Overflow",
   "timeoutSeconds": 2,
-  "sha256": "4fb0845bfc154e6e093f91d4f50c00b8348b07b8c2afa58039ba01fced418346",
+  "sha256": "e9458ffbdd2c3ec282b96d28975535bfc49ecb2df294ddaa6293c873b5da4184",
   "icon": "icon.webp",
   "iconSha256": "8e84434158690da22eec6708eb9fe47b30316311f002c9913c4e4a03d567b74c"
 }

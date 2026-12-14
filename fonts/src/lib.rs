@@ -13,8 +13,8 @@
 //! italics. Return opens the specimen; Command-Return opens the font on Fontsource. The best match
 //! also gets a row whose Return copies `npm install @fontsource/<id>`. All with nothing typed asks for
 //! a name without fetching; a category with nothing typed lists its fonts alphabetically.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{encode_query, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{encode_query, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const API: &str = "https://api.fontsource.org/v1/fonts?category=";
 const SPECIMEN: &str = "https://fonts.google.com/specimen/";
@@ -32,8 +32,6 @@ const SUBSET: &str = " subset";
 const SUBSETS: &str = " subsets";
 const EN_DASH: &str = "–";
 const SEPARATOR: &str = " · ";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const PROMPT: &str = "Type a font name, such as Inter or Lora.";
 const PROMPT_DETAIL: &str = "Or choose a category from the menu at the end of the field to browse it";
 const NOTHING_FOUND_START: &str = "No font matches “";
@@ -41,7 +39,6 @@ const NOTHING_FOUND_END: &str = "”";
 const NOTHING_FOUND_HINT: &str = "Fontsource lists every Google font and other open-source fonts";
 const NOTHING_IN_CATEGORY_HINT: &str = "Choose All from the menu at the end of the field to search every category";
 const UNREADABLE: &str = "Fontsource sent a list Volant could not read.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const OK: i64 = 200;
 const MAXIMUM_ROWS: usize = 100;
@@ -57,20 +54,6 @@ const ALL_CATEGORIES: [&str; 4] = ["sans-serif", "display", "serif,monospace", "
 
 /// The dropdown's single-category entries; their ids are Fontsource's category keys.
 const CATEGORY_FILTERS: [&str; 5] = ["sans-serif", "serif", "display", "handwriting", "monospace"];
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    filter: Option<String>,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response { status: i64, body: String }
 
 /// One family as Fontsource lists it.
 #[derive(Deserialize, Debug, Clone)]
@@ -90,25 +73,6 @@ pub struct Font {
     #[serde(rename = "type", default)]
     pub kind: String,
 }
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge with only text. Volant 0.3.8 and later show it in place of the extension's name.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
 
 /// The URLs for a dropdown filter: one category, or All's four pieces. No filter (Volant before 0.3.9)
 /// or an unknown one means All.
@@ -154,7 +118,7 @@ fn weights(font: &Font) -> Option<String> {
 }
 
 /// A font's row: its family, what it offers, and badges for variable fonts and italics.
-fn row(font: &Font) -> Row {
+fn row(font: &Font) -> Item {
     let mut details = Vec::new();
     let category = CATEGORY_NAMES.iter().find(|(key, _)| *key == font.category).map_or(font.category.as_str(), |(_, name)| *name);
     if !category.is_empty() { details.push(category.to_string()); }
@@ -162,22 +126,24 @@ fn row(font: &Font) -> Row {
     let count = font.subsets.len();
     if count > 0 { details.push(format!("{count}{}", if count == 1 { SUBSET } else { SUBSETS })); }
     let mut badges = Vec::new();
-    if font.variable { badges.push(Badge { text: VARIABLE.to_string() }); }
-    if font.styles.iter().any(|style| style == ITALIC_STYLE) { badges.push(Badge { text: ITALIC.to_string() }); }
+    if font.variable { badges.push(Badge::plain(VARIABLE)); }
+    if font.styles.iter().any(|style| style == ITALIC_STYLE) { badges.push(Badge::plain(ITALIC)); }
     let google = font.kind == GOOGLE;
-    Row {
+    Item {
         title: font.family.clone(),
         subtitle: Some(details.join(SEPARATOR)),
         url: Some(page_url(font)),
         secondary_url: google.then(|| [FONTSOURCE, &font.id].concat()),
         secondary_title: google.then(|| FONTSOURCE_TITLE.to_string()),
         badges,
+        ..Default::default()
     }
 }
 
+
 /// The row whose Return copies the font's Fontsource install command.
-fn install_row(font: &Font) -> Row {
-    Row { title: [INSTALL, &font.id].concat(), subtitle: Some(INSTALL_HINT.to_string()), ..Default::default() }
+fn install_row(font: &Font) -> Item {
+    Item { title: [INSTALL, &font.id].concat(), subtitle: Some(INSTALL_HINT.to_string()), ..Default::default() }
 }
 
 /// The fonts in every response matching `query`, best first, then alphabetically.
@@ -189,7 +155,9 @@ fn matching(fonts: Vec<Font>, query: &str) -> Vec<Font> {
     ranked.into_iter().map(|(_, font)| font).collect()
 }
 
-fn render(request: &Request, query: &str, filter: Option<&str>) -> Vec<Row> {
+/// The matching families from every response, with the best match's install row, or the row that
+/// explains why there are none.
+fn render(request: &Request, query: &str, filter: Option<&str>) -> Vec<Item> {
     let mut fonts = Vec::new();
     let mut failed = None;
     for response in &request.responses {
@@ -212,33 +180,29 @@ fn render(request: &Request, query: &str, filter: Option<&str>) -> Vec<Row> {
     rows
 }
 
-fn message(title: String, subtitle: Option<&str>) -> Row {
-    Row { title, subtitle: subtitle.map(str::to_string), ..Default::default() }
+/// A row with a title and an optional detail, for a prompt or a failure.
+fn message(title: String, subtitle: Option<&str>) -> Item {
+    Item { title, subtitle: subtitle.map(str::to_string), ..Default::default() }
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD.to_string(), None)]) };
-    let filter = request.filter.as_deref().filter(|id| CATEGORY_FILTERS.contains(id));
+/// Asks for a name when All has nothing typed, plans the category reads, then renders the matches.
+fn respond(request: &Request) -> Result<Reply, String> {
+    let filter = request.filter().filter(|id| CATEGORY_FILTERS.contains(id));
     let query = request.query.trim().to_lowercase();
-    match request.phase.as_str() {
-        PLAN if filter.is_none() && query.is_empty() => items(vec![message(PROMPT.to_string(), Some(PROMPT_DETAIL))]),
-        PLAN => serde_json::json!({ "fetch": urls_for(filter) }).to_string(),
-        RENDER => items(render(&request, &query, filter)),
-        _ => items(vec![message(ONLY_LISTS.to_string(), None)]),
-    }
+    Ok(match request.phase {
+        Phase::Plan if filter.is_none() && query.is_empty() => Reply::items(vec![message(PROMPT.to_string(), Some(PROMPT_DETAIL))]),
+        Phase::Plan => Reply::fetch(urls_for(filter)),
+        Phase::Render => Reply::items(render(request, &query, filter)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::check_manifest;
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
@@ -253,8 +217,9 @@ mod tests {
         "variable":false,"category":"serif","type":"google"},{"id":"mono-printer","family":"Mono Printer","subsets":["latin"],"weights":[400],
         "styles":["normal","italic"],"variable":false,"category":"monospace","type":"google"}]"#;
 
+    /// The JSON Volant reads for a request.
     fn run(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        volant_extension_kit::testing::run(respond, request)
     }
 
     fn rows(query: &str, filter: Option<&str>, bodies: &[(i64, &str)]) -> Vec<serde_json::Value> {
@@ -266,11 +231,13 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_the_manifest_host() {
+        let mut all = Vec::new();
         for filter in [None, Some("all"), Some("sans-serif"), Some("serif"), Some("display"), Some("handwriting"), Some("monospace"), Some("bogus")] {
             let urls = urls_for(filter);
             assert!(!urls.is_empty() && urls.len() <= 4);
-            for url in urls { assert!(manifest_permits(MANIFEST, &url), "{url}"); }
+            all.extend(urls);
         }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &all);
         assert_eq!(urls_for(None), [
             "https://api.fontsource.org/v1/fonts?category=sans-serif", "https://api.fontsource.org/v1/fonts?category=display",
             "https://api.fontsource.org/v1/fonts?category=serif,monospace", "https://api.fontsource.org/v1/fonts?category=handwriting,other,icons"]);
@@ -338,7 +305,6 @@ mod tests {
         assert_eq!(none[0]["title"], "No font matches “qqqq”");
         assert_eq!(none[0]["subtitle"], NOTHING_IN_CATEGORY_HINT);
         assert_eq!(rows("qqqq", None, &[(200, SERIF)])[0]["subtitle"], NOTHING_FOUND_HINT);
-        assert!(respond(b"{").contains(NOT_UNDERSTOOD));
     }
 
     #[test]

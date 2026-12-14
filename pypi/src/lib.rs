@@ -4,9 +4,9 @@
 //! latest release, then that one release's JSON. It shows the package's summary, version, supported
 //! Python and license, and rows whose Return copies `uv add` and `pip install` commands. Return on the
 //! first row opens its pypi.org page; Command-Return opens its source or homepage.
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::BTreeMap;
-use volant_extension_kit::{encode_query, is_web_link, volant_extension_output};
+use volant_extension_kit::{encode_query, is_web_link, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const FEED: &str = "https://pypi.org/rss/project/";
 const FEED_FILE: &str = "/releases.xml";
@@ -28,8 +28,6 @@ const PYTHON_PREFIX: &str = "Python ";
 const VERSION_PREFIX: &str = "v";
 const YANKED: &str = "Yanked";
 const SEPARATOR: &str = " · ";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const NAME_SLOT: &str = "{name}";
 const STATUS_SLOT: &str = "{status}";
 const PROMPT: &str = "Type a package's exact name, such as requests.";
@@ -41,7 +39,6 @@ const BUSY: &str = "PyPI is busy. Try again in a minute.";
 const UNAVAILABLE: &str = "PyPI is unavailable (HTTP {status}). Try again.";
 const UNREADABLE: &str = "PyPI sent a reply Volant could not read.";
 const NOTHING: &str = "PyPI returned nothing.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const MAXIMUM_NAME: usize = 100;
 const MAXIMUM_VERSION: usize = 64;
@@ -60,20 +57,6 @@ const SOURCE_LABELS: [&str; 5] = ["source", "source code", "repository", "code",
 const HOMEPAGE_LABELS: [&str; 2] = ["homepage", "home"];
 
 #[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    responses: Vec<Response>,
-    #[serde(default)]
-    state: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Response { status: i64, body: String }
-
-#[derive(Deserialize)]
 struct Release { info: Info }
 
 #[derive(Deserialize)]
@@ -88,39 +71,6 @@ struct Info {
     project_urls: Option<BTreeMap<String, String>>,
     #[serde(default)]
     yanked: bool,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    symbol: Option<&'static str>,
-    text: String,
-}
-
-/// What a render asks of Volant: rows to show, or another round of fetches with the state it needs.
-enum Next {
-    Rows(Vec<Row>),
-    Fetch(String, String),
-}
-
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
 }
 
 /// The name as PEP 503 normalizes it: lowercase, with each run of `-`, `_`, `.` or spaces as one `-`.
@@ -185,7 +135,7 @@ fn failure(status: i64) -> String {
 /// A badge for one short line of text; None when it is blank, spans lines or is too long to read.
 fn badge(text: String) -> Option<Badge> {
     let text = text.trim().to_string();
-    (!text.is_empty() && text.chars().count() <= MAXIMUM_BADGE && !text.contains('\n')).then_some(Badge { symbol: None, text })
+    (!text.is_empty() && text.chars().count() <= MAXIMUM_BADGE && !text.contains('\n')).then_some(Badge::plain(text))
 }
 
 /// The first project link whose label is one of `labels`, in that order.
@@ -203,7 +153,7 @@ fn second_link(info: &Info) -> Option<(String, &'static str)> {
 }
 
 /// The package row and its two install commands, which Return copies since they have no link.
-fn rows(info: Info, name: &str) -> Vec<Row> {
+fn rows(info: Info, name: &str) -> Vec<Item> {
     let second = second_link(&info);
     let mut details = Vec::new();
     if info.yanked { details.push(YANKED.to_string()); }
@@ -214,71 +164,60 @@ fn rows(info: Info, name: &str) -> Vec<Row> {
     let badges = [info.version.map(|version| format!("{VERSION_PREFIX}{version}")),
         info.requires_python.map(|python| format!("{PYTHON_PREFIX}{python}")), license]
         .into_iter().flatten().filter_map(badge).collect();
-    let command = |prefix: &str| Row { title: format!("{prefix}{}", info.name), subtitle: Some(COPY_HINT.to_string()), ..Default::default() };
+    let command = |prefix: &str| Item { title: format!("{prefix}{}", info.name), subtitle: Some(COPY_HINT.to_string()), ..Default::default() };
     let commands = [command(UV_ADD), command(PIP_INSTALL)];
-    let mut rows = vec![Row {
+    let mut rows = vec![Item {
         title: info.name.clone(),
         subtitle: Some(details.join(SEPARATOR)).filter(|text| !text.is_empty()),
         url: Some(format!("{PAGE}{name}{SLASH}")),
         secondary_title: second.as_ref().map(|(_, title)| title.to_string()),
         secondary_url: second.map(|(link, _)| link),
         badges,
+        ..Default::default()
     }];
     rows.extend(commands);
     rows
 }
 
 /// A render: the releases feed turns into a request for the latest release, and that release into rows.
-fn render(request: &Request, name: &str) -> Next {
-    let Some(response) = request.responses.first() else { return Next::Rows(vec![message(NOTHING)]) };
+fn render(request: &Request, name: &str) -> Reply {
+    let Some(response) = request.responses.first() else { return Reply::message(NOTHING) };
     match response.status {
         OK => {}
-        NOT_FOUND => return Next::Rows(vec![message(&NOT_FOUND_TEXT.replace(NAME_SLOT, name))]),
-        status => return Next::Rows(vec![message(&failure(status))]),
+        NOT_FOUND => return Reply::message(NOT_FOUND_TEXT.replace(NAME_SLOT, name)),
+        status => return Reply::message(failure(status)),
     }
     if request.state.as_deref().is_some_and(|state| state.starts_with(RELEASE_STATE)) {
-        return Next::Rows(match serde_json::from_str::<Release>(&response.body) {
-            Ok(release) => rows(release.info, name),
-            Err(_) => vec![message(UNREADABLE)],
-        });
+        return match serde_json::from_str::<Release>(&response.body) {
+            Ok(release) => Reply::items(rows(release.info, name)),
+            Err(_) => Reply::message(UNREADABLE),
+        };
     }
     let versions = feed_versions(&response.body);
     match latest(&versions) {
-        Some(version) => Next::Fetch(release_url(name, version), format!("{RELEASE_STATE}{version}")),
-        None => Next::Rows(vec![message(&NO_RELEASES.replace(NAME_SLOT, name))]),
+        Some(version) => Reply::continue_with(vec![release_url(name, version)], format!("{RELEASE_STATE}{version}")),
+        None => Reply::message(NO_RELEASES.replace(NAME_SLOT, name)),
     }
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
+/// Handles one request: the releases feed to fetch when planning, then each render's next round or rows.
+fn respond(request: &Request) -> Result<Reply, String> {
     let Some(name) = name_for(&request.query) else {
-        return items(vec![message(if request.query.trim().is_empty() { PROMPT } else { BAD_NAME })]);
+        return Ok(Reply::message(if request.query.trim().is_empty() { PROMPT } else { BAD_NAME }));
     };
-    match request.phase.as_str() {
-        PLAN => fetch(feed_url(&name), RELEASES_STATE.to_string()),
-        RENDER => match render(&request, &name) {
-            Next::Rows(rows) => items(rows),
-            Next::Fetch(url, state) => fetch(url, state),
-        },
-        _ => items(vec![message(ONLY_LISTS)]),
-    }
+    Ok(match request.phase {
+        Phase::Plan => Reply::continue_with(vec![feed_url(&name)], RELEASES_STATE),
+        Phase::Render => render(request, &name),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn fetch(url: String, state: String) -> String {
-    serde_json::json!({ "fetch": [url], "state": state }).to_string()
-}
-
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const FEED_BODY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -314,7 +253,7 @@ mod tests {
         "yanked":false,"description":"A long README"},"last_serial":1,"urls":[],"vulnerabilities":[]}"#;
 
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn render_with(query: &str, state: &str, status: i64, body: &str) -> serde_json::Value {
@@ -339,14 +278,14 @@ mod tests {
 
     #[test]
     fn both_rounds_ask_only_for_manifest_hosts() {
-        for query in ["requests", "zope.interface", "Django", "typing_extensions", "x", &"a".repeat(100)] {
+        let long = "a".repeat(100);
+        let mut urls = Vec::new();
+        for query in ["requests", "zope.interface", "Django", "typing_extensions", "x", &long] {
             let name = name_for(query).unwrap();
-            assert!(manifest_permits(MANIFEST, &feed_url(&name)), "{name}");
-            for version in ["1.0", "2.1.0rc1", "1!2.0", "1.0+local", "0.0.1.dev3"] {
-                let url = release_url(&name, version);
-                assert!(manifest_permits(MANIFEST, &url), "{url}");
-            }
+            urls.push(feed_url(&name));
+            urls.extend(["1.0", "2.1.0rc1", "1!2.0", "1.0+local", "0.0.1.dev3"].iter().map(|version| release_url(&name, version)));
         }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
         let plan = reply(serde_json::json!({"phase":"plan","query":"Zope.Interface","now":0}));
         assert_eq!(plan["fetch"], serde_json::json!(["https://pypi.org/rss/project/zope-interface/releases.xml"]));
         assert_eq!(plan["state"], RELEASES_STATE);

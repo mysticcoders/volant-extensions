@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.brew",
   "name": "Homebrew",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "homebrew.wasm",
   "capabilities": [],
   "hosts": [
@@ -10,7 +10,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "e78a6b4e31275f33eb9b214a33a8348766e9adeb31c0f496bce8ae5b955ab04d",
+  "sha256": "f82635fad30e9b704516adc7cf14f1ce8bc766a21b2e99c9ed0ae5a41b160443",
   "icon": "icon.webp",
   "iconSha256": "f9d2c928219a5b4b33bab084c3f2660c82c26c37008a08d4515a4ccfdf714144",
   "mode": "search",

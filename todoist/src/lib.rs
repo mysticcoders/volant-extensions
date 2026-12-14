@@ -193,7 +193,7 @@ fn task_row(task: &Task, projects: &HashMap<String, String>) -> Item {
         url: Some(format!("{TASK_APP_LINK}{}", task.id)),
         secondary_url: Some(format!("{TASK_PAGE}{}", task.id)),
         secondary_title: Some(BROWSER_TITLE.to_string()),
-        actions: TASK_ACTIONS.iter().map(|(id, title, _)| Action { id: id.to_string(), title: title.to_string() }).collect(),
+        actions: TASK_ACTIONS.iter().map(|(id, title, _)| Action::new(*id, *title)).collect(),
         ..Default::default()
     }
 }
@@ -220,7 +220,7 @@ fn plan(request: &Request) -> Reply {
         Query::Filter(filter) => filter,
         Query::Text(text) => format!("{SEARCH_FILTER}{text}"),
     };
-    Reply::Fetch(vec![filter_url(&filter), projects_url()])
+    Reply::fetch(vec![filter_url(&filter), projects_url()])
 }
 
 /// Project names by ID, or none if the project list failed or could not be read; rows then simply
@@ -258,12 +258,12 @@ fn render(request: &Request) -> Result<Reply, String> {
     match parse(&request.query) {
         Query::Text(text) if !text.is_empty() => {
             items.insert(0, Item { title: add_title(&text), subtitle: Some(ADD_HINT.to_string()), primary_action: Some(ADD.to_string()), ..Default::default() });
-            if items.len() == 1 { items.push(Item { title: no_matches(&text), ..Default::default() }); }
+            if items.len() == 1 { items.push(Item::titled(no_matches(&text))); }
         }
-        Query::View(_, empty) if items.is_empty() => items.push(Item { title: empty.to_string(), ..Default::default() }),
+        Query::View(_, empty) if items.is_empty() => items.push(Item::titled(empty)),
         _ => {}
     }
-    Ok(Reply::Items(items))
+    Ok(Reply::items(items))
 }
 
 /// The confirmation after a change went through.
@@ -272,10 +272,10 @@ fn confirmation(state: &str, body: &str, query: &str) -> Result<Reply, String> {
         let task: Option<Task> = serde_json::from_str(body).ok();
         let text = task.as_ref().map_or(query.trim(), |task| task.content.as_str());
         let due = task.as_ref().and_then(|task| task.due.as_ref()).and_then(|due| due.string.as_deref());
-        return Ok(Reply::Notice(added(text, due)));
+        return Ok(Reply::notice(added(text, due)));
     }
-    if let Some(title) = state.strip_prefix(COMPLETED_STATE) { return Ok(Reply::Notice(completed(title))); }
-    if let Some(title) = state.strip_prefix(MOVED_STATE) { return Ok(Reply::Notice(moved(title))); }
+    if let Some(title) = state.strip_prefix(COMPLETED_STATE) { return Ok(Reply::notice(completed(title))); }
+    if let Some(title) = state.strip_prefix(MOVED_STATE) { return Ok(Reply::notice(moved(title))); }
     Err(UNREADABLE.to_string())
 }
 
@@ -286,16 +286,16 @@ fn act(request: &Request) -> Result<Reply, String> {
         let text = request.query.trim();
         if text.is_empty() { return Err(EMPTY_ADD.to_string()); }
         let body = serde_json::json!({ "text": text });
-        return Ok(Reply::Submit(vec![Submission { url: quick_add_url(), method: POST.to_string(), json: Some(body) }], ADDED_STATE.to_string()));
+        return Ok(Reply::submit(vec![Submission { url: quick_add_url(), method: POST.to_string(), json: Some(body) }], ADDED_STATE.to_string()));
     }
     let (_, _, due) = TASK_ACTIONS.iter().find(|(id, ..)| *id == action).ok_or(UNKNOWN_ACTION)?;
     let row = request.item.as_ref().ok_or(NO_TASK)?;
     let id = [row.secondary_url.as_deref(), row.url.as_deref()].into_iter().flatten().find_map(task_id).ok_or(NO_TASK)?;
     Ok(match due {
-        None => Reply::Submit(vec![Submission { url: close_url(id), method: POST.to_string(), json: None }], format!("{COMPLETED_STATE}{}", row.title)),
+        None => Reply::submit(vec![Submission { url: close_url(id), method: POST.to_string(), json: None }], format!("{COMPLETED_STATE}{}", row.title)),
         Some(due) => {
             let body = serde_json::json!({ "due_string": due });
-            Reply::Submit(vec![Submission { url: update_url(id), method: POST.to_string(), json: Some(body) }], format!("{MOVED_STATE}{}", row.title))
+            Reply::submit(vec![Submission { url: update_url(id), method: POST.to_string(), json: Some(body) }], format!("{MOVED_STATE}{}", row.title))
         }
     })
 }
@@ -309,7 +309,7 @@ volant_extension!(handle);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::{handle as run, manifest_permits};
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const TASKS_BODY: &str = r#"{"results":[
@@ -321,7 +321,7 @@ mod tests {
 
     /// Runs the handler on a request the way Volant would, and parses the reply.
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&run(request.to_string().as_bytes(), handle)).unwrap()
+        run(handle, request)
     }
 
     const PROJECTS_BODY: &str = r#"{"results":[{"id":"P1","name":"Inbox"},{"id":"P2","name":"Volant"}],"next_cursor":null}"#;
@@ -341,9 +341,8 @@ mod tests {
 
     #[test]
     fn every_url_is_on_a_manifest_host() {
-        for url in [filter_url("today | overdue"), projects_url(), filter_url("search: a&b #c"), quick_add_url(), close_url("6Xa"), update_url("6Xa")] {
-            assert!(manifest_permits(MANIFEST, &url), "{url}");
-        }
+        let urls = [filter_url("today | overdue"), projects_url(), filter_url("search: a&b #c"), quick_add_url(), close_url("6Xa"), update_url("6Xa")];
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
     }
 
     #[test]

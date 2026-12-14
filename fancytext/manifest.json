@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.fancytext",
   "name": "Fancy Text",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "fancytext.wasm",
   "capabilities": [],
   "output": "items",
@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Type text, or leave empty to use the clipboard",
   "timeoutSeconds": 2,
-  "sha256": "83eadd332d37211a8973c35a82a5d8c457d9423abe1dbca2b3eab5a53159c3c0",
+  "sha256": "7a5881ed6aa8f32d65e420e496b29a53a5d6191c2f3983372a6b1a991cde5ac0",
   "icon": "icon.webp",
   "iconSha256": "13072036aad2993e43e41d0655a203f87087b91ce43e7192a60d9511aa93a0f1"
 }

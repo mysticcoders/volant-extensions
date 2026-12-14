@@ -19,8 +19,7 @@
 //! Typed text is reduced to a host: the scheme, credentials, port, path, query and fragment are
 //! dropped, then each label must be letters, digits and inner hyphens, with at least two labels. Hosts
 //! in other scripts must be typed in their `xn--` form.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::volant_extension_output;
+use volant_extension_kit::{volant_extension, Item, Phase, Reply, Request, RowCopy, RowImage};
 
 const GOOGLE_ICONS: &str = "https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=";
 const GOOGLE_SIZE: &str = "&size=";
@@ -39,50 +38,13 @@ const ICO_TITLE: &str = "ICO";
 const COPY_ICO: &str = "Copy ICO (DuckDuckGo)";
 const ICO_HINT: &str = "From DuckDuckGo · copies only when the site has an ICO";
 const OPEN_SITE: &str = "Open Site";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const PROMPT: &str = "Type a domain or URL, such as apple.com.";
 const NOT_A_HOST: &str = "That is not a domain name.";
 const NOT_A_HOST_HINT: &str = "Type a domain such as example.com, or a link to a page on it";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const SEPARATOR: &str = " · ";
 const MAXIMUM_HOST: usize = 253;
 const MAXIMUM_LABEL: usize = 63;
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    copy: Option<Copy>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    image: Option<Image>,
-}
-
-/// What a Volant release with row copying puts on the clipboard: the image at `url`, fetched when the
-/// owner chooses Copy.
-#[derive(Serialize, Debug, PartialEq)]
-struct Copy { url: String, #[serde(rename = "type")] kind: &'static str, title: &'static str }
-
-/// What Volant 0.3.36 and later show at the row's start, through its sandboxed fetch helper, when the
-/// owner allows row images: the same icon the row copies.
-#[derive(Serialize, Debug, PartialEq)]
-struct Image { url: String }
 
 /// Whether one DNS label is letters, digits and hyphens, not starting or ending with a hyphen.
 fn is_label(label: &str) -> bool {
@@ -114,21 +76,22 @@ pub fn ico_url(host: &str) -> String {
 }
 
 /// A row whose link, copy and preview are the image at `url`, with the site as its second link.
-fn image_row(host: &str, title: &str, subtitle: String, url: String, kind: &'static str, copy_title: &'static str) -> Row {
-    Row {
+fn image_row(host: &str, title: &str, subtitle: String, url: String, kind: &str, copy_title: &str) -> Item {
+    Item {
         title: [host, SEPARATOR, title].concat(),
         subtitle: Some(subtitle),
         url: Some(url.clone()),
         secondary_url: Some([SITE_SCHEME, host].concat()),
         secondary_title: Some(OPEN_SITE.to_string()),
-        image: Some(Image { url: url.clone() }),
-        copy: Some(Copy { url, kind, title: copy_title }),
+        image: Some(RowImage { url: url.clone() }),
+        copy: Some(RowCopy::download(url, kind, Some(copy_title))),
+        ..Default::default()
     }
 }
 
 /// The host's rows: Google's PNG at each size, then DuckDuckGo's ICO.
-fn rows(host: &str) -> Vec<Row> {
-    let mut rows: Vec<Row> = SIZES.iter().zip(COPY_PNG).map(|(size, copy_title)| {
+fn rows(host: &str) -> Vec<Item> {
+    let mut rows: Vec<Item> = SIZES.iter().zip(COPY_PNG).map(|(size, copy_title)| {
         let size_text = size.to_string();
         let title = [size_text.as_str(), PNG_TITLE_END].concat();
         let subtitle = [PNG_HINT_START, &size_text, PNG_HINT_END].concat();
@@ -138,37 +101,28 @@ fn rows(host: &str) -> Vec<Row> {
     rows
 }
 
-fn message(title: &str, subtitle: Option<&str>) -> Row {
-    Row { title: title.to_string(), subtitle: subtitle.map(str::to_string), ..Default::default() }
+/// Answers both phases with rows, so Volant never fetches anything for a run.
+fn respond(request: &Request) -> Result<Reply, String> {
+    if !matches!(request.phase, Phase::Plan | Phase::Render) { return Ok(Reply::message(ONLY_LISTS)); }
+    if request.query.trim().is_empty() { return Ok(Reply::message(PROMPT)); }
+    Ok(Reply::items(match host_for(&request.query) {
+        Some(host) => rows(&host),
+        None => vec![Item { subtitle: Some(NOT_A_HOST_HINT.to_string()), ..Item::titled(NOT_A_HOST) }],
+    }))
 }
 
-/// Handles one request and returns the reply Volant reads. Both phases answer with rows, so Volant
-/// never fetches anything for a run.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD, None)]) };
-    if request.phase != PLAN && request.phase != RENDER { return items(vec![message(ONLY_LISTS, None)]); }
-    if request.query.trim().is_empty() { return items(vec![message(PROMPT, None)]); }
-    match host_for(&request.query) {
-        Some(host) => items(rows(&host)),
-        None => items(vec![message(NOT_A_HOST, Some(NOT_A_HOST_HINT))]),
-    }
-}
-
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::serde_json;
+    use volant_extension_kit::testing::{self, check_manifest};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
     fn run(phase: &str, query: &str) -> serde_json::Value {
-        serde_json::from_str(&respond(serde_json::json!({"phase":phase,"query":query,"now":0}).to_string().as_bytes())).unwrap()
+        testing::run(respond, serde_json::json!({"phase":phase,"query":query,"now":0}))
     }
 
     #[test]
@@ -191,14 +145,11 @@ mod tests {
 
     #[test]
     fn icon_urls_are_on_the_manifest_hosts() {
-        for text in ["apple.com", "https://docs.example.co.uk/x", "xn--bcher-kva.example"] {
+        let urls: Vec<String> = ["apple.com", "https://docs.example.co.uk/x", "xn--bcher-kva.example"].iter().flat_map(|text| {
             let host = host_for(text).unwrap();
-            for size in SIZES {
-                let url = png_url(&host, size);
-                assert!(manifest_permits(MANIFEST, &url), "{url}");
-            }
-            assert!(manifest_permits(MANIFEST, &ico_url(&host)), "{host}");
-        }
+            SIZES.iter().map(|size| png_url(&host, *size)).chain([ico_url(&host)]).collect::<Vec<_>>()
+        }).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
         assert_eq!(png_url("apple.com", 128), "https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://apple.com&size=128");
         assert_eq!(ico_url("apple.com"), "https://icons.duckduckgo.com/ip3/apple.com.ico");
     }
@@ -224,8 +175,9 @@ mod tests {
             assert_eq!(row["secondaryTitle"], OPEN_SITE);
             assert_eq!(row["url"], row["copy"]["url"]);
             assert!(row["copy"]["title"].as_str().unwrap().chars().count() <= 40);
-            assert!(manifest_permits(MANIFEST, row["copy"]["url"].as_str().unwrap()));
         }
+        let copied: Vec<String> = rows.iter().map(|row| row["copy"]["url"].as_str().unwrap().to_string()).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &copied);
         assert_eq!(run("render", "apple.com")["items"][0]["title"], "apple.com · 32 px PNG");
     }
 
@@ -236,7 +188,6 @@ mod tests {
         assert_eq!(bad["items"][0]["title"], NOT_A_HOST);
         assert_eq!(bad["items"][0]["subtitle"], NOT_A_HOST_HINT);
         assert_eq!(run("action", "apple.com")["items"][0]["title"], ONLY_LISTS);
-        assert!(respond(b"{").contains(NOT_UNDERSTOOD));
     }
 
     #[test]

@@ -1,222 +1,61 @@
 //! Helpers for Volant list extensions built for ABI 1 (`wasm32-unknown-unknown`).
 //!
-//! A list extension receives a JSON request and returns JSON. With network hosts in its manifest it
-//! runs twice: `plan` returns `{"fetch": [url, …]}`, then `render` receives the fetched responses and
-//! returns `{"items": […]}`. The module never touches the network; Volant fetches the URLs, and only
-//! from hosts the owner approved. Declare the entry point with [`volant_extension!`].
+//! A list extension receives a JSON [`Request`] and returns a [`Reply`]. With network hosts in its
+//! manifest it runs twice: `plan` returns [`Reply::fetch`] with URLs, then `render` receives the fetched
+//! responses and returns [`Reply::items`]. The module never touches the network; Volant fetches the
+//! URLs, and only from hosts the owner approved. Declare the entry point with [`volant_extension!`]:
 //!
-//! Extensions whose manifest sets `"storage": true` also receive the JSON object they last saved, and
-//! rows can offer actions; see [`reader`] for the pins, hidden stories and read state the readers keep.
+//! ```ignore
+//! fn respond(request: &Request) -> Result<Reply, String> { … }
+//! volant_extension!(respond);
+//! ```
 //!
-//! Extensions that declare `preferences` in their manifest receive the owner's values as `"preferences"`
-//! (Volant 0.3.22 and later), one entry per declared id. Read them with [`Preferences::from_input`] and
-//! its `bool`, `number` and `string` readers, whose defaults also apply on older Volant versions, which
-//! send none.
-use serde::{Deserialize, Serialize};
+//! [`Request`] carries every field Volant sends, including the dropdown `filter`, the owner's
+//! `preferences`, the `clipboard` and `raw_value()` for anything newer, and [`Item`] every row field Volant
+//! reads, so an extension never parses its input or its output itself. [`testing`] checks an extension
+//! against its manifest, and [`reader`] keeps the pins, hidden stories and read state the readers save.
+//! `serde` and `serde_json` are re-exported for extensions that need no derives of their own.
+pub use serde;
+pub use serde_json;
 
+mod protocol;
 pub mod reader;
+pub mod testing;
+
+pub use protocol::*;
 
 /// The label Volant shows for a row's secondary link when it opens a story's discussion.
 pub const DISCUSSION_TITLE: &str = "Open Comments";
 const HTTPS: &str = "https://";
 const HTTP: &str = "http://";
-const PLAN: &str = "plan";
-const ACTION: &str = "action";
-const US_UNITS: &str = "us";
 const JUST_NOW: &str = "just now";
+const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand";
+const NOT_AN_OBJECT: &str = "expected a JSON object";
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 const YEAR: i64 = 365 * DAY;
 const AGE_UNITS: [(i64, &str); 4] = [(YEAR, "y"), (DAY, "d"), (HOUR, "h"), (MINUTE, "m")];
 
-#[derive(Deserialize)]
-pub struct Request {
-    pub phase: String,
-    pub query: String,
-    /// Seconds since 1970, from the host; modules have no clock of their own.
-    pub now: i64,
-    #[serde(default)]
-    pub responses: Vec<Response>,
-    /// The object this extension last saved, when its manifest declares storage.
-    #[serde(default)]
-    pub storage: Option<serde_json::Value>,
-    /// The action chosen in a row's Actions menu, in the `action` phase.
-    #[serde(default)]
-    pub action: Option<String>,
-    /// The row an action or an `opened` notice is about.
-    #[serde(default)]
-    pub item: Option<RowRef>,
-    /// Coarse coordinates, sent only when the manifest declares the `location` permission and the
-    /// owner allowed it.
-    #[serde(default)]
-    pub location: Option<Location>,
-    /// The owner's measurement system: "us" or "metric".
-    #[serde(default)]
-    pub units: Option<String>,
-    /// The state a previous round returned with [`Reply::Continue`], in a later `render`.
-    #[serde(default)]
-    pub state: Option<String>,
-}
-
-/// The owner's values for the manifest's declared preferences, every declared id included with
-/// Volant's defaults filled in, read from the raw request with [`Preferences::from_input`]. Volant
-/// versions before 0.3.22 send none, so every reader falls back to the default the caller passes. Kept
-/// apart from [`Request`] so extensions that declare no preferences compile to the same module.
-#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
-pub struct Preferences {
-    #[serde(default)]
-    preferences: serde_json::Map<String, serde_json::Value>,
-}
-
-impl Preferences {
-    /// The preferences in a request's JSON, or none when it has no `preferences` object.
-    pub fn from_input(input: &[u8]) -> Preferences {
-        serde_json::from_slice(input).unwrap_or_default()
-    }
-
-    /// A toggle preference, or `default` when it is missing or not a boolean.
-    pub fn bool(&self, id: &str, default: bool) -> bool {
-        self.preferences.get(id).and_then(serde_json::Value::as_bool).unwrap_or(default)
-    }
-
-    /// A number preference, or `default` when it is missing or not a number. Volant has already checked
-    /// it against the manifest's `min` and `max`.
-    pub fn number(&self, id: &str, default: f64) -> f64 {
-        self.preferences.get(id).and_then(serde_json::Value::as_f64).unwrap_or(default)
-    }
-
-    /// A text or dropdown preference, or `default` when it is missing or not a string.
-    pub fn string<'a>(&'a self, id: &str, default: &'a str) -> &'a str {
-        self.preferences.get(id).and_then(serde_json::Value::as_str).unwrap_or(default)
-    }
-}
-
-/// Where the owner is, rounded by Volant to about ten kilometers.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
-pub struct Location {
-    pub latitude: f64,
-    pub longitude: f64,
-}
-
-/// The links of the row an action is about, as Volant sends it back.
-#[derive(Deserialize, Default)]
-pub struct RowRef {
-    #[serde(default)]
-    pub title: String,
-    pub url: Option<String>,
-    #[serde(rename = "secondaryURL")]
-    pub secondary_url: Option<String>,
-}
-
-impl Request {
-    /// Whether this is the plan phase, which returns URLs to fetch rather than rows.
-    pub fn is_plan(&self) -> bool {
-        self.phase == PLAN
-    }
-
-    /// Whether this is the action phase, after the owner chose a row's action.
-    pub fn is_action(&self) -> bool {
-        self.phase == ACTION
-    }
-
-    /// Whether to show US customary units (Fahrenheit, miles per hour) rather than metric.
-    pub fn uses_us_units(&self) -> bool {
-        self.units.as_deref() == Some(US_UNITS)
-    }
-}
-
-#[derive(Deserialize)]
-pub struct Response {
-    pub url: String,
-    pub status: i64,
-    pub body: String,
-}
-
-#[derive(Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct Item {
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    pub secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub secondary_title: Option<String>,
-    /// Entries for the row's Actions menu.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub actions: Vec<Action>,
-    /// Asks Volant to send an `opened` notice after Return opens the row's link.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub on_open: bool,
-    /// An action `id` that Return runs instead of opening the row's link.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub primary_action: Option<String>,
-    /// One of Volant's row symbols, such as "sun" or "rain", drawn beside the row. Volant versions
-    /// without row symbols, and names it does not know, ignore it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub symbol: Option<String>,
-}
-
-/// A request that changes something, such as adding or completing a task. Volant sends it only from
-/// the `action` phase, which the owner starts by choosing a row or an action, and only to a host the
-/// manifest declares. A secret the manifest declares for that host is added by Volant as a header;
-/// the module never sees it.
-#[derive(Serialize, Clone, PartialEq, Debug)]
-pub struct Submission {
-    pub url: String,
-    pub method: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub json: Option<serde_json::Value>,
-}
-
-/// One entry in a row's Actions menu: `id` comes back in the `action` phase.
-#[derive(Serialize, Clone, PartialEq, Debug)]
-pub struct Action {
-    pub id: String,
-    pub title: String,
-}
-
-/// What a handler returns for one phase.
-pub enum Reply {
-    Fetch(Vec<String>),
-    Items(Vec<Item>),
-    /// Saves a new storage object; Volant then runs the list again to show the change.
-    Save(serde_json::Value),
-    /// Fetches URLs and renders again with their responses and this state. From `render`, it is
-    /// another round, for a lookup that needs one answer before it can ask the next question.
-    Continue(Vec<String>, String),
-    /// From `action`: sends these requests, then renders with their responses and this state.
-    Submit(Vec<Submission>, String),
-    /// Shows a short confirmation, then Volant runs the list again.
-    Notice(String),
-}
-
-/// Serializes a reply as the JSON Volant expects.
-pub fn encode(reply: &Reply) -> String {
-    match reply {
-        Reply::Fetch(urls) => serde_json::json!({ "fetch": urls }).to_string(),
-        Reply::Items(items) => serde_json::json!({ "items": items }).to_string(),
-        Reply::Save(storage) => serde_json::json!({ "storage": storage }).to_string(),
-        Reply::Continue(urls, state) => serde_json::json!({ "fetch": urls, "state": state }).to_string(),
-        Reply::Submit(requests, state) => serde_json::json!({ "fetch": requests, "state": state }).to_string(),
-        Reply::Notice(text) => serde_json::json!({ "notice": text }).to_string(),
-    }
-}
-
-/// Decodes the request, calls the handler, and encodes its reply. A malformed request or a handler
-/// error becomes a single row explaining it, so the launcher always has something to show.
+/// Decodes the request, calls the handler, and encodes its reply. A malformed request, a handler
+/// error or an empty reply becomes a single row explaining it, so the launcher always has something
+/// to show.
 pub fn handle(input: &[u8], handler: fn(&Request) -> Result<Reply, String>) -> String {
-    let reply = match serde_json::from_slice::<Request>(input) {
-        Ok(request) => handler(&request).unwrap_or_else(|message| Reply::Items(vec![Item { title: message, ..Default::default() }])),
-        Err(error) => Reply::Items(vec![Item { title: format!("Volant sent a request this extension does not understand: {error}"), ..Default::default() }]),
+    let is_object = input.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{');
+    let decoded = if is_object {
+        serde_json::from_slice::<Request>(input)
+            .map(|request| Request { raw: String::from_utf8_lossy(input).into_owned(), ..request }).map_err(|error| error.to_string())
+    } else {
+        Err(NOT_AN_OBJECT.to_string())
     };
-    encode(&reply)
+    let reply = match decoded {
+        Ok(request) => handler(&request).unwrap_or_else(Reply::message),
+        Err(error) => Reply::message(format!("{NOT_UNDERSTOOD}: {error}")),
+    };
+    reply.encode()
 }
 
-/// Exports `alloc` and `run` for ABI 1 around a handler.
+/// Exports `alloc` and `run` for ABI 1 around a handler `fn(&Request) -> Result<Reply, String>`.
 #[macro_export]
 macro_rules! volant_extension {
     ($handler:path) => {
@@ -229,6 +68,7 @@ macro_rules! volant_extension {
         }
 
         #[no_mangle]
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         pub extern "C" fn run(ptr: *const u8, len: usize) -> *const u8 {
             let input = unsafe { std::slice::from_raw_parts(ptr, len) };
             let output = $crate::handle(input, $handler);
@@ -266,7 +106,7 @@ pub fn manifest_permits(manifest: &str, url: &str) -> bool {
 /// The host of an http or https URL without a leading "www.", for showing where a link goes.
 pub fn domain(url: &str) -> Option<String> {
     let rest = url.strip_prefix(HTTPS).or_else(|| url.strip_prefix(HTTP))?;
-    let host = rest.split(['/', '?', '#']).next()?.split('@').last()?.split(':').next()?;
+    let host = rest.split(['/', '?', '#']).next()?.split('@').next_back()?.split(':').next()?;
     if host.is_empty() { return None; }
     Some(host.trim_start_matches("www.").to_lowercase())
 }
@@ -302,19 +142,32 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn preferences_read_with_defaults_for_older_volant() {
-        let preferences = Preferences::from_input(br#"{"phase":"plan","query":"","now":0,"preferences":{"limit":12,"showScores":false,"sort":"new"}}"#);
+        let request: Request = serde_json::from_str(r#"{"phase":"plan","preferences":{"limit":12,"showScores":false,"sort":"new"}}"#).unwrap();
+        let preferences = &request.preferences;
         assert_eq!(preferences.number("limit", 30.0), 12.0);
         assert!(!preferences.bool("showScores", true));
         assert_eq!(preferences.string("sort", "top"), "new");
         assert_eq!(preferences.string("limit", "fallback"), "fallback", "A different type falls back");
-        let older = Preferences::from_input(br#"{"phase":"plan","query":"","now":0}"#);
-        assert_eq!(older.number("limit", 30.0), 30.0);
-        assert!(older.bool("showScores", true));
+        let older: Request = serde_json::from_str(r#"{"phase":"plan"}"#).unwrap();
+        assert_eq!(older.preferences.number("limit", 30.0), 30.0);
+        assert!(older.preferences.bool("showScores", true));
     }
 
-    use super::*;
+    #[test]
+    fn handle_keeps_the_raw_request_and_turns_errors_into_rows() {
+        fn echo(request: &Request) -> Result<Reply, String> {
+            Ok(Reply::message(request.raw_value()["future"].as_str().unwrap_or("none")))
+        }
+        fn fail(_: &Request) -> Result<Reply, String> { Err("Broken".into()) }
+        assert_eq!(handle(br#"{"phase":"render","future":"kept"}"#, echo), r#"{"items":[{"title":"kept"}]}"#);
+        assert_eq!(handle(br#"{"phase":"render"}"#, fail), r#"{"items":[{"title":"Broken"}]}"#);
+        assert!(handle(b"not json", echo).contains("does not understand"));
+        assert!(handle(b"[]", echo).contains("expected a JSON object"));
+    }
 
     #[test]
     fn ages_round_down() {
@@ -355,29 +208,4 @@ mod tests {
     fn queries_are_percent_encoded() {
         assert_eq!(encode_query("rust & wasm"), "rust%20%26%20wasm");
     }
-}
-
-/// Exports `alloc` and `run` for ABI 1 around a function that turns the raw request into the reply
-/// text, for an extension that adds to the JSON [`handle`] produces.
-#[macro_export]
-macro_rules! volant_extension_output {
-    ($respond:path) => {
-        #[no_mangle]
-        pub extern "C" fn alloc(len: usize) -> *mut u8 {
-            let mut buffer = vec![0u8; len.max(1)].into_boxed_slice();
-            let ptr = buffer.as_mut_ptr();
-            std::mem::forget(buffer);
-            ptr
-        }
-
-        #[no_mangle]
-        pub extern "C" fn run(ptr: *const u8, len: usize) -> *const u8 {
-            let input = unsafe { std::slice::from_raw_parts(ptr, len) };
-            let output: String = $respond(input);
-            let mut record = Vec::with_capacity(4 + output.len());
-            record.extend_from_slice(&(output.len() as u32).to_le_bytes());
-            record.extend_from_slice(output.as_bytes());
-            Box::leak(record.into_boxed_slice()).as_ptr()
-        }
-    };
 }

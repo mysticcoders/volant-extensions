@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.case",
   "name": "Case Converter",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "case.wasm",
   "capabilities": [],
   "output": "items",
@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Type text, or leave empty to use the clipboard",
   "timeoutSeconds": 2,
-  "sha256": "3e9a5dcdfd3372d0ae0531fdac3847444bd0d58b5fa7d6912175793dd528c24a",
+  "sha256": "c8f1832ad9185dd47064db488461ef00d31c043f22f537a7f2f6837a07cb59db",
   "icon": "icon.webp",
   "iconSha256": "03ffedf9a332dd94723175b35cb68efcb71e8fa7806de04eedd4b105b4ec6d82"
 }

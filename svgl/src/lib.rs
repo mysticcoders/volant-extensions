@@ -15,9 +15,9 @@
 //! link still leads somewhere useful. An svgl copy URL is offered only when it is https on svgl.app
 //! exactly, the host the manifest declares; svgl's list holds a few malformed links. A Simple Icons
 //! copy URL is built from the brand's slug, which must be lowercase letters, digits and underscores.
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::HashMap;
-use volant_extension_kit::{encode_query, is_web_link, volant_extension_output};
+use volant_extension_kit::{encode_query, is_web_link, volant_extension, Badge, Item, Phase, Reply, Request, Response, RowCopy, RowImage};
 
 const API: &str = "https://api.svgl.app?search=";
 const LIBRARY: &str = "https://svgl.app/";
@@ -36,8 +36,6 @@ const DARK_WORDMARK_SUFFIX: &str = " wordmark (dark)";
 const SVG_HINT: &str = "Return opens the SVG";
 const SIMPLE_ICONS_HINT: &str = "Simple Icons · single-color mark";
 const HEX_PREFIX: &str = "#";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const PROMPT: &str = "Type a brand or product, such as Vercel.";
 const NOTHING_FOUND_START: &str = "No logo matches “";
 const NOTHING_FOUND_END: &str = "” in svgl or Simple Icons";
@@ -46,7 +44,6 @@ const SIMPLE_ICONS_NAME: &str = "Simple Icons";
 const UNAVAILABLE_MIDDLE: &str = " is unavailable (HTTP ";
 const UNAVAILABLE_END: &str = "). Try again.";
 const UNREADABLE_END: &str = " sent a reply Volant could not read.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const SEPARATOR: &str = " · ";
 const LIST_SEPARATOR: &str = ", ";
@@ -68,23 +65,6 @@ const SLUG_FOLDS: [(char, &str); 19] = [
     ('r', "ŕŗř"), ('s', "śŝşšș"), ('t', "ţťŧț"), ('u', "ùúûüũūŭůűųǔư"), ('w', "ŵ"), ('y', "ýÿŷ"),
     ('z', "źżž"),
 ];
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response {
-    #[serde(default)]
-    url: String,
-    status: i64,
-    body: String,
-}
 
 /// One logo as svgl lists it. `category` and `route` (and `wordmark`) are each either a single value
 /// or a list or light and dark pair.
@@ -150,39 +130,6 @@ struct Aliases {
 #[derive(Deserialize)]
 struct Duplicate { title: String }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    copy: Option<Copy>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    image: Option<Image>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// What a Volant release with row copying puts on the clipboard: the file at `url`, fetched when the
-/// owner chooses Copy.
-#[derive(Serialize, Debug, PartialEq)]
-struct Copy { url: String, #[serde(rename = "type")] kind: &'static str, title: &'static str }
-
-/// What Volant 0.3.37 and later draw at the row's start once the owner allows row images: the same
-/// SVG the row copies, checked and drawn in Volant's no-network extension helper.
-#[derive(Serialize, Debug, PartialEq)]
-struct Image { url: String }
-
-/// A row badge with only text. Volant 0.3.8 and later show it in place of the extension's name.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
-
 /// Why one source gave no rows.
 #[derive(Debug, PartialEq)]
 enum Failure { Unavailable(i64), Unreadable }
@@ -224,26 +171,27 @@ pub fn simple_icon_url(slug: &str) -> String {
     [SIMPLE_ICONS_SVG, slug, SVG_SUFFIX].concat()
 }
 
-fn copy(url: &str) -> Option<Copy> {
-    is_library_svg(url).then(|| Copy { url: url.to_string(), kind: SVG, title: COPY_SVG })
+/// The row's SVG copy, when the link is one Volant may fetch from svgl.app.
+fn copy(url: &str) -> Option<RowCopy> {
+    is_library_svg(url).then(|| RowCopy::download(url, SVG, Some(COPY_SVG)))
 }
 
 /// A row for one of a logo's other SVGs, opened and copied from svgl.app.
-fn variant_row(title: &str, suffix: &str, badge: &str, url: &str) -> Option<Row> {
+fn variant_row(title: &str, suffix: &str, badge: &str, url: &str) -> Option<Item> {
     let copy = copy(url)?;
-    Some(Row {
+    Some(Item {
         title: [title, suffix].concat(),
         subtitle: Some(SVG_HINT.to_string()),
         url: Some(url.to_string()),
-        image: Some(Image { url: url.to_string() }),
+        image: Some(RowImage { url: url.to_string() }),
         copy: Some(copy),
-        badges: vec![Badge { text: badge.to_string() }],
+        badges: vec![Badge::plain(badge)],
         ..Default::default()
     })
 }
 
 /// A logo's rows: the logo itself, then its dark version and wordmarks when svgl has them.
-fn rows(logo: &Logo) -> Vec<Row> {
+fn rows(logo: &Logo) -> Vec<Item> {
     let title = logo.title.trim();
     let categories = match &logo.category {
         Some(OneOrMany::One(category)) => category.clone(),
@@ -255,15 +203,15 @@ fn rows(logo: &Logo) -> Vec<Row> {
     let light = logo.route.light();
     let mut details = Vec::new();
     if !categories.is_empty() { details.push(categories); }
-    let main = Row {
+    let main = Item {
         title: title.to_string(),
         subtitle: (!details.is_empty()).then(|| details.join(SEPARATOR)),
         url: website.or_else(|| is_library_svg(light).then(|| light.to_string())),
         secondary_title: brand.as_ref().map(|_| BRAND_TITLE.to_string()),
         secondary_url: brand,
         copy: copy(light),
-        image: is_library_svg(light).then(|| Image { url: light.to_string() }),
-        badges: Vec::new(),
+        image: is_library_svg(light).then(|| RowImage { url: light.to_string() }),
+        ..Default::default()
     };
     let mut rows = vec![main];
     rows.extend(logo.route.dark().and_then(|dark| variant_row(title, DARK_SUFFIX, DARK, dark)));
@@ -275,7 +223,7 @@ fn rows(logo: &Logo) -> Vec<Row> {
 }
 
 /// svgl's rows for its search response; a 404 is svgl's answer for no match.
-fn svgl_rows(response: Option<&Response>) -> Result<Vec<Row>, Failure> {
+fn svgl_rows(response: Option<&Response>) -> Result<Vec<Item>, Failure> {
     let Some(response) = response else { return Err(Failure::Unavailable(0)) };
     match response.status {
         OK => {}
@@ -303,17 +251,17 @@ fn rank(icon: &SimpleIcon, slug: &str, query: &str, query_slug: &str) -> Option<
 }
 
 /// A Simple Icons brand's row: its single-color SVG to open and copy, with its brand color as a badge.
-fn simple_icon_row(icon: &SimpleIcon, slug: &str) -> Row {
+fn simple_icon_row(icon: &SimpleIcon, slug: &str) -> Item {
     let url = simple_icon_url(slug);
     let hex = icon.hex.trim();
     let badges = (hex.len() == HEX_DIGITS && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| Badge { text: [HEX_PREFIX, hex].concat() }).into_iter().collect();
-    Row {
+        .then(|| Badge::plain([HEX_PREFIX, hex].concat())).into_iter().collect();
+    Item {
         title: icon.title.trim().to_string(),
         subtitle: Some(SIMPLE_ICONS_HINT.to_string()),
         url: Some(url.clone()),
-        image: Some(Image { url: url.clone() }),
-        copy: Some(Copy { url, kind: SVG, title: COPY_SVG }),
+        image: Some(RowImage { url: url.clone() }),
+        copy: Some(RowCopy::download(url, SVG, Some(COPY_SVG))),
         badges,
         ..Default::default()
     }
@@ -321,7 +269,7 @@ fn simple_icon_row(icon: &SimpleIcon, slug: &str) -> Row {
 
 /// Simple Icons' rows for a query, searched in its index response: best matches first, then in the
 /// index's alphabetical order, at most `MAXIMUM_SIMPLE_ICONS`.
-fn simple_icons_rows(response: Option<&Response>, query: &str) -> Result<Vec<Row>, Failure> {
+fn simple_icons_rows(response: Option<&Response>, query: &str) -> Result<Vec<Item>, Failure> {
     let Some(response) = response else { return Err(Failure::Unavailable(0)) };
     if response.status != OK { return Err(Failure::Unavailable(response.status)); }
     let icons = serde_json::from_str::<Vec<SimpleIcon>>(&response.body).map_err(|_| Failure::Unreadable)?;
@@ -336,17 +284,17 @@ fn simple_icons_rows(response: Option<&Response>, query: &str) -> Result<Vec<Row
     Ok(found.iter().take(MAXIMUM_SIMPLE_ICONS).map(|(_, icon, slug)| simple_icon_row(icon, slug)).collect())
 }
 
-fn failure_message(source: &str, failure: &Failure) -> Row {
+fn failure_message(source: &str, failure: &Failure) -> Item {
     let title = match failure {
         Failure::Unavailable(status) => [source, UNAVAILABLE_MIDDLE, &status.to_string(), UNAVAILABLE_END].concat(),
         Failure::Unreadable => [source, UNREADABLE_END].concat(),
     };
-    message(title)
+    Item::titled(title)
 }
 
 /// Both sources' rows: svgl's, then Simple Icons', then a row for each source that failed. With no
 /// rows and no failure, says nothing matched.
-fn render(request: &Request, query: &str, svgl_url: &str) -> Vec<Row> {
+fn render(request: &Request, query: &str, svgl_url: &str) -> Vec<Item> {
     let response = |url: &str| request.responses.iter().find(|response| response.url == url);
     let mut failures = Vec::new();
     let logos = svgl_rows(response(svgl_url)).unwrap_or_else(|failure| {
@@ -358,40 +306,31 @@ fn render(request: &Request, query: &str, svgl_url: &str) -> Vec<Row> {
         Vec::new()
     });
     if logos.is_empty() && icons.is_empty() && failures.is_empty() {
-        return vec![message([NOTHING_FOUND_START, query, NOTHING_FOUND_END].concat())];
+        return vec![Item::titled([NOTHING_FOUND_START, query, NOTHING_FOUND_END].concat())];
     }
     let room = MAXIMUM_ROWS - icons.len() - failures.len();
-    let mut found: Vec<Row> = logos.into_iter().take(room).collect();
+    let mut found: Vec<Item> = logos.into_iter().take(room).collect();
     found.extend(icons);
     found.extend(failures);
     found
 }
 
-fn message(title: String) -> Row {
-    Row { title, ..Default::default() }
+/// Plans svgl's search and Simple Icons' index in one round, then lists both sources' rows.
+fn respond(request: &Request) -> Result<Reply, String> {
+    let Some(url) = url_for(&request.query) else { return Ok(Reply::message(PROMPT)) };
+    Ok(match request.phase {
+        Phase::Plan => Reply::fetch(vec![url, SIMPLE_ICONS_INDEX.to_string()]),
+        Phase::Render => Reply::items(render(request, request.query.trim(), &url)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD.to_string())]) };
-    let Some(url) = url_for(&request.query) else { return items(vec![message(PROMPT.to_string())]) };
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": [url, SIMPLE_ICONS_INDEX] }).to_string(),
-        RENDER => items(render(&request, request.query.trim(), &url)),
-        _ => items(vec![message(ONLY_LISTS.to_string())]),
-    }
-}
-
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{self, check_manifest};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
@@ -430,7 +369,7 @@ mod tests {
     const SVGL_NOT_FOUND: &str = r#"{"error":"SVG not found"}"#;
 
     fn run(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        testing::run(respond, request)
     }
 
     fn render_both(query: &str, svgl: (i64, &str), index: (i64, &str)) -> Vec<serde_json::Value> {
@@ -449,12 +388,14 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_the_manifest_hosts() {
+        let mut urls = Vec::new();
         for query in ["vercel", "visual studio", "C++ & co", "ünïcode"] {
             let plan = run(serde_json::json!({"phase":"plan","query":query,"now":0}));
             let fetch = plan["fetch"].as_array().unwrap();
             assert_eq!(fetch.len(), 2, "One round: svgl's search and Simple Icons' index");
-            for url in fetch { assert!(manifest_permits(MANIFEST, url.as_str().unwrap()), "{url}"); }
+            urls.extend(fetch.iter().map(|url| url.as_str().unwrap().to_string()));
         }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
         assert_eq!(url_for(" Visual Studio "), Some("https://api.svgl.app?search=Visual%20Studio".into()));
         assert_eq!(url_for("  "), None);
         assert_eq!(url_for(&"a".repeat(101)), None);
@@ -466,13 +407,12 @@ mod tests {
     #[test]
     fn copy_urls_are_on_the_declared_svg_hosts() {
         assert!(is_library_svg("https://svgl.app/library/vercel.svg"));
-        assert!(manifest_permits(MANIFEST, "https://svgl.app/library/vercel.svg"));
         assert!(!is_library_svg("https://svgl.applibrary/vercel.svg"));
         assert!(!is_library_svg("http://svgl.app/library/vercel.svg"));
         assert!(!is_library_svg("https://evil.example/svgl.app/x.svg"));
         assert!(!is_library_svg("https://svgl.app/"));
         assert_eq!(simple_icon_url("nike"), "https://cdn.jsdelivr.net/npm/simple-icons@16/icons/nike.svg");
-        assert!(manifest_permits(MANIFEST, &simple_icon_url("backstage_casting")));
+        check_manifest(MANIFEST, include_str!("lib.rs"), &["https://svgl.app/library/vercel.svg".into(), simple_icon_url("backstage_casting")]);
         assert!(is_slug("backstage_casting"));
         assert!(!is_slug("../x") && !is_slug("") && !is_slug("Nike") && !is_slug("a?b"));
     }
@@ -521,9 +461,8 @@ mod tests {
         let sat = search("sat.1");
         assert_eq!(sat[0]["url"], "https://cdn.jsdelivr.net/npm/simple-icons@16/icons/sat1.svg", "The index's slug wins");
         assert_eq!(search("a")[0]["title"], "Airbnb", "Titles starting with the query lead");
-        for row in search("a").iter().chain(&search("o")) {
-            assert!(manifest_permits(MANIFEST, row["copy"]["url"].as_str().unwrap()), "{row}");
-        }
+        let copied: Vec<String> = search("a").iter().chain(&search("o")).map(|row| row["copy"]["url"].as_str().unwrap().to_string()).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &copied);
     }
 
     #[test]
@@ -556,9 +495,8 @@ mod tests {
         assert_eq!(rows[4]["subtitle"], "Software");
         assert!(rows[4].get("secondaryURL").is_none());
         assert!(rows[6].get("copy").is_none(), "A malformed SVG link is never offered for copying");
-        for row in &rows {
-            if let Some(url) = row["copy"]["url"].as_str() { assert!(manifest_permits(MANIFEST, url), "{url}"); }
-        }
+        let copied: Vec<String> = rows.iter().filter_map(|row| row["copy"]["url"].as_str().map(str::to_string)).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &copied);
     }
 
     #[test]
@@ -577,7 +515,6 @@ mod tests {
     fn nothing_found_and_bad_requests() {
         assert_eq!(render_both("mercedes", (NOT_FOUND, SVGL_NOT_FOUND), (OK, INDEX))[0]["title"], "No logo matches “mercedes” in svgl or Simple Icons");
         assert_eq!(render("zzz", 200, "[]")[0]["title"], "No logo matches “zzz” in svgl or Simple Icons");
-        assert!(respond(b"{").contains(NOT_UNDERSTOOD));
         assert_eq!(run(serde_json::json!({"phase":"action","query":"x","now":0}))["items"][0]["title"], ONLY_LISTS);
     }
 

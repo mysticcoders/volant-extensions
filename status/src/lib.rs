@@ -8,8 +8,8 @@
 //! something unreadable shows that one service as unavailable and leaves the others as they are.
 //! Claude's page is read from status.claude.com, since status.anthropic.com redirects and Volant
 //! refuses redirects.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{age, parse_rfc3339, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{age, parse_rfc3339, volant_extension, Badge, Item, Phase, Reply, Request, Response};
 
 const SUMMARY_PATH: &str = "/api/v2/summary.json";
 const INCIDENT_PATH: &str = "/incidents/";
@@ -22,8 +22,6 @@ const SERVICES: &[(&str, &str)] = &[
     ("Cloudflare", "https://www.cloudflarestatus.com"),
 ];
 
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const OK: i64 = 200;
 const MAXIMUM_ROWS: usize = 100;
 const SEPARATOR: &str = " · ";
@@ -43,28 +41,7 @@ const HTTP_PREFIX: &str = " (HTTP ";
 const HTTP_SUFFIX: &str = ")";
 const UNREADABLE: &str = "Status page sent a reply Volant could not read";
 const NO_MATCH: &str = "No service, component or incident matches that name.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    now: i64,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response {
-    #[serde(default)]
-    url: String,
-    status: i64,
-    #[serde(default)]
-    body: String,
-}
 
 /// The parts of a Statuspage summary this extension reads. OpenAI's page has no `incidents` or
 /// `scheduled_maintenances` while nothing is open, so both default to empty.
@@ -107,20 +84,6 @@ struct Incident {
     created_at: Option<String>,
 }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-    /// How the row reads at a glance; Volant 0.4.15 and later draw it as a colored dot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tone: Option<&'static str>,
-}
-
 const POSITIVE: &str = "positive";
 const WARNING: &str = "warning";
 const CRITICAL: &str = "critical";
@@ -160,22 +123,11 @@ fn component_tone(status: &str) -> Option<&'static str> {
     }
 }
 
-/// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    symbol: Option<&'static str>,
-    text: String,
-}
-
-impl Badge {
-    fn text(text: String) -> Badge { Badge { symbol: None, text } }
-}
-
 /// One explaining row, for an empty list or a failure.
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
+fn message(text: &str) -> Item {
+    Item::titled(text)
 }
+
 
 /// The summary URL for a status page origin.
 pub fn summary_url(page: &str) -> String {
@@ -223,31 +175,31 @@ fn fetched(response: Option<&Response>) -> Fetched {
 }
 
 /// The service row: its overall status, with open incidents and affected components as badges.
-fn service_row(name: &str, page: &str, summary: &Summary, open: usize, maintenance: usize) -> Row {
+fn service_row(name: &str, page: &str, summary: &Summary, open: usize, maintenance: usize) -> Item {
     let affected = summary.components.iter().filter(|component| !component.group && component.status != OPERATIONAL).count();
     let mut badges = Vec::new();
-    if open > 0 { badges.push(Badge::text(count(open, INCIDENT, INCIDENTS))); }
-    if maintenance > 0 { badges.push(Badge::text(MAINTENANCE.to_string())); }
-    if affected > 0 { badges.push(Badge::text(format!("{affected} {AFFECTED}"))); }
-    Row { title: name.to_string(), subtitle: Some(summary.status.description.clone()), url: Some(page.to_string()), badges,
-          tone: indicator_tone(&summary.status.indicator) }
+    if open > 0 { badges.push(Badge::plain(count(open, INCIDENT, INCIDENTS))); }
+    if maintenance > 0 { badges.push(Badge::plain(MAINTENANCE.to_string())); }
+    if affected > 0 { badges.push(Badge::plain(format!("{affected} {AFFECTED}"))); }
+    Item { title: name.to_string(), subtitle: Some(summary.status.description.clone()), url: Some(page.to_string()), badges,
+           tone: indicator_tone(&summary.status.indicator).map(String::from), ..Default::default() }
 }
 
 /// A row for an open incident or maintenance: the service and its stage, with its impact (for an
 /// incident) and age as badges. Return opens it on the service's status page.
-fn incident_row(service: &str, page: &str, incident: &Incident, maintenance: bool, now: i64) -> Row {
+fn incident_row(service: &str, page: &str, incident: &Incident, maintenance: bool, now: i64) -> Item {
     let mut badges = Vec::new();
     if let Some(impact) = incident.impact.as_deref().filter(|impact| !QUIET_IMPACTS.contains(impact)) {
-        badges.push(Badge::text(format!("{}{IMPACT_SUFFIX}", humanize(impact))));
+        badges.push(Badge::plain(format!("{}{IMPACT_SUFFIX}", humanize(impact))));
     }
     let started = incident.started_at.as_deref().or(incident.created_at.as_deref()).and_then(parse_rfc3339);
-    if let Some(started) = started { badges.push(Badge { symbol: Some(TIME), text: age(now, started) }); }
+    if let Some(started) = started { badges.push(Badge::new(TIME, age(now, started))); }
     let link = if incident.id.chars().all(|c| c.is_ascii_alphanumeric()) && !incident.id.is_empty() {
         format!("{page}{INCIDENT_PATH}{}", incident.id)
     } else {
         page.to_string()
     };
-    Row {
+    Item {
         title: incident.name.clone(),
         subtitle: Some(if maintenance {
             format!("{service}{SEPARATOR}{MAINTENANCE}{SEPARATOR}{}", humanize(&incident.status))
@@ -256,30 +208,31 @@ fn incident_row(service: &str, page: &str, incident: &Incident, maintenance: boo
         }),
         url: Some(link),
         badges,
-        tone: Some(incident_tone(incident.impact.as_deref(), maintenance)),
+        tone: Some(incident_tone(incident.impact.as_deref(), maintenance).to_string()),
+        ..Default::default()
     }
 }
 
 /// A row for a component whose name matched the typed text.
-fn component_row(service: &str, page: &str, component: &Component) -> Row {
-    Row {
+fn component_row(service: &str, page: &str, component: &Component) -> Item {
+    Item {
         title: component.name.clone(),
         subtitle: Some(format!("{service}{SEPARATOR}{}", humanize(&component.status))),
         url: Some(page.to_string()),
-        tone: component_tone(&component.status),
+        tone: component_tone(&component.status).map(String::from),
         ..Default::default()
     }
 }
 
 /// The rows for one service. With no text: the service and its open incidents. With text: the same
 /// when the service's name matches, otherwise its matching components and incidents.
-fn service_rows(name: &str, page: &str, fetched: &Fetched, filter: &str, now: i64) -> Vec<Row> {
+fn service_rows(name: &str, page: &str, fetched: &Fetched, filter: &str, now: i64) -> Vec<Item> {
     let matches = |text: &str| text.to_lowercase().contains(filter);
     let whole = filter.is_empty() || matches(name);
     let summary = match fetched {
         Fetched::Read(summary) => summary,
         Fetched::Failed(reason) if whole => {
-            return vec![Row { title: name.to_string(), subtitle: Some(reason.clone()), url: Some(page.to_string()), ..Default::default() }];
+            return vec![Item { title: name.to_string(), subtitle: Some(reason.clone()), url: Some(page.to_string()), ..Default::default() }];
         }
         Fetched::Failed(_) => return Vec::new(),
     };
@@ -298,7 +251,7 @@ fn service_rows(name: &str, page: &str, fetched: &Fetched, filter: &str, now: i6
 }
 
 /// The rows for a render: every service in order, each read from its own response.
-fn render(request: &Request) -> Vec<Row> {
+fn render(request: &Request) -> Vec<Item> {
     let filter = request.query.trim().to_lowercase();
     let mut rows = Vec::new();
     for (name, page) in SERVICES {
@@ -311,18 +264,13 @@ fn render(request: &Request) -> Vec<Row> {
     rows
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": plan_urls() }).to_string(),
-        RENDER => items(render(&request)),
-        _ => items(vec![message(ONLY_LISTS)]),
-    }
-}
-
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
+/// Plans every service's summary, then renders each from its own response.
+fn respond(request: &Request) -> Result<Reply, String> {
+    Ok(match request.phase {
+        Phase::Plan => Reply::fetch(plan_urls()),
+        Phase::Render => Reply::items(render(request)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
 /// Whether a link is one of this extension's status pages; used by tests to check every row link.
@@ -331,12 +279,12 @@ fn is_status_link(url: &str) -> bool {
     SERVICES.iter().any(|(_, page)| url == *page || url.starts_with(&format!("{page}{INCIDENT_PATH}")))
 }
 
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
     const NOW: i64 = 1_793_000_000;
@@ -360,8 +308,9 @@ mod tests {
     const CALM: &str = r#"{"page":{"id":"q"},"status":{"indicator":"none","description":"All Systems Operational"},
         "components":[{"id":"e","name":"Chat Completions","status":"operational","position":0}]}"#;
 
+    /// The JSON Volant reads for a request.
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn responses(bodies: [(i64, &str); 4]) -> serde_json::Value {
@@ -380,12 +329,14 @@ mod tests {
         let urls: Vec<&str> = plan["fetch"].as_array().unwrap().iter().map(|url| url.as_str().unwrap()).collect();
         assert_eq!(urls, ["https://status.claude.com/api/v2/summary.json", "https://status.openai.com/api/v2/summary.json",
             "https://www.githubstatus.com/api/v2/summary.json", "https://www.cloudflarestatus.com/api/v2/summary.json"]);
+        let mut planned = Vec::new();
         for query in ["", "actions", "C++ & you?", "github"] {
             let plan = reply(serde_json::json!({"phase":"plan","query":query,"now":0}));
             let fetch = plan["fetch"].as_array().unwrap();
             assert!(fetch.len() <= 4);
-            for url in fetch { assert!(manifest_permits(MANIFEST, url.as_str().unwrap()), "{url}"); }
+            planned.extend(fetch.iter().map(|url| url.as_str().unwrap().to_string()));
         }
+        check_manifest(MANIFEST, include_str!("lib.rs"), &planned);
     }
 
     #[test]
@@ -468,6 +419,5 @@ mod tests {
         let rows = render_rows("region", [(200, &body), (200, &body), (200, CALM), (200, CALM)]);
         assert_eq!(rows.len(), MAXIMUM_ROWS);
         assert_eq!(reply(serde_json::json!({"phase":"action","query":"","now":0}))["items"][0]["title"], ONLY_LISTS);
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&respond(b"nonsense")).unwrap()["items"][0]["title"], NOT_UNDERSTOOD);
     }
 }

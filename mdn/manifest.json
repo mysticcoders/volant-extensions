@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.mdn",
   "name": "MDN",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "mdn.wasm",
   "capabilities": [],
   "hosts": [
@@ -10,7 +10,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "664f45643a2ce793840843ea2c26c89b7b937c342056a89ccd259f7e2c5f6469",
+  "sha256": "d714b3dd099e7e86ad97358bbe9dc30dbf0b42a91f3e0857957364e57849b633",
   "icon": "icon.webp",
   "iconSha256": "f6aec3af05af36cb18ed658215c6c11a65fa5811f1e0e0a8e53e0332acd983f2",
   "mode": "search",

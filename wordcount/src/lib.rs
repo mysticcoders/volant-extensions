@@ -17,13 +17,10 @@
 //!   `？`; text after the last end counts as one more. Abbreviations such as `e.g. this` count as an end.
 //! - A paragraph is a block of lines between blank lines. Lines are separated by LF or CR LF.
 //! - Reading time assumes about 238 words a minute and speaking time about 150, rounded up to a second.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::volant_extension_output;
+use volant_extension_kit::{volant_extension, Item, Phase, Reply, Request, TextSource};
 
-const RENDER: &str = "render";
 const PROMPT: &str = "Type or copy some text to count its words.";
 const PROMPT_DETAIL: &str = "With the field empty, Word Count reads the clipboard's text when it runs";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const FROM_CLIPBOARD: &str = "From clipboard";
 const FROM_TYPED: &str = "From typed text";
@@ -56,30 +53,9 @@ const TERMINATORS: [char; 5] = ['.', '!', '?', '…', '‽'];
 const WIDE_TERMINATORS: [char; 3] = ['。', '！', '？'];
 const CLOSERS: [char; 10] = ['"', '\'', ')', ']', '”', '’', '»', '」', '』', '）'];
 
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    clipboard: Option<String>,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-}
-
 /// Where the counted text came from, named in every row's subtitle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Source { Typed, Clipboard }
-
-impl Source {
-    fn label(self) -> &'static str {
-        match self { Source::Typed => FROM_TYPED, Source::Clipboard => FROM_CLIPBOARD }
-    }
+fn label(source: TextSource) -> &'static str {
+    match source { TextSource::Typed => FROM_TYPED, TextSource::Clipboard => FROM_CLIPBOARD }
 }
 
 /// Every count the extension shows for one text.
@@ -91,14 +67,6 @@ pub struct Counts {
     pub sentences: usize,
     pub paragraphs: usize,
     pub lines: usize,
-}
-
-/// The text to count: what was typed when it has more than whitespace, otherwise the clipboard's text
-/// when it does, otherwise nothing.
-fn input(request: &Request) -> Option<(&str, Source)> {
-    let has_text = |text: &str| !text.trim().is_empty();
-    if has_text(&request.query) { return Some((&request.query, Source::Typed)); }
-    request.clipboard.as_deref().filter(|text| has_text(text)).map(|text| (text, Source::Clipboard))
 }
 
 /// Han ideographs, hiragana and katakana, which are written without spaces and count one word each.
@@ -252,15 +220,15 @@ pub fn duration(words: usize, per_minute: usize) -> String {
     parts.join(SPACE)
 }
 
-fn row(title: String, details: &[&str]) -> Row {
-    Row { title, subtitle: Some(details.join(SEPARATOR)) }
+fn row(title: String, details: &[&str]) -> Item {
+    Item { title, subtitle: Some(details.join(SEPARATOR)), ..Default::default() }
 }
 
 /// One row per count, each titled with the count so Return copies it, and each saying where the text
 /// came from.
-fn rows(text: &str, source: Source) -> Vec<Row> {
+fn rows(text: &str, source: TextSource) -> Vec<Item> {
     let counts = count(text);
-    let from = source.label();
+    let from = label(source);
     let pace = |per_minute: usize| [AT_PACE, &per_minute.to_string(), PER_MINUTE].concat();
     let timed = |per_minute: usize, label: &str| [duration(counts.words, per_minute), label.to_string()].join(SPACE);
     vec![
@@ -275,41 +243,31 @@ fn rows(text: &str, source: Source) -> Vec<Row> {
     ]
 }
 
-fn message(title: &str, subtitle: Option<&str>) -> Vec<Row> {
-    vec![Row { title: title.to_string(), subtitle: subtitle.map(str::to_string) }]
+/// Counts the typed text, or the clipboard's when nothing is typed. The clipboard's text is only
+/// counted, never echoed, logged or stored.
+fn respond(request: &Request) -> Result<Reply, String> {
+    if request.phase != Phase::Render { return Ok(Reply::message(ONLY_LISTS)); }
+    Ok(Reply::items(match request.text_or_clipboard() {
+        Some((text, source)) => rows(text, source),
+        None => vec![Item { subtitle: Some(PROMPT_DETAIL.to_string()), ..Item::titled(PROMPT) }],
+    }))
 }
 
-/// Handles one request and returns the reply Volant reads. The clipboard's text is only counted, never
-/// echoed, logged or stored.
-pub fn respond(input_bytes: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input_bytes) else { return items(message(NOT_UNDERSTOOD, None)) };
-    if request.phase != RENDER { return items(message(ONLY_LISTS, None)); }
-    match input(&request) {
-        Some((text, source)) => items(rows(text, source)),
-        None => items(message(PROMPT, Some(PROMPT_DETAIL))),
-    }
-}
-
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use volant_extension_kit::testing::{check_manifest, items};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
     fn titles(request: serde_json::Value) -> Vec<String> {
-        let reply: serde_json::Value = serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap();
-        reply["items"].as_array().unwrap().iter().map(|row| row["title"].as_str().unwrap().to_string()).collect()
+        reply(request).iter().map(|row| row["title"].as_str().unwrap().to_string()).collect()
     }
 
     fn reply(request: serde_json::Value) -> Vec<serde_json::Value> {
-        let reply: serde_json::Value = serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap();
-        reply["items"].as_array().unwrap().clone()
+        items(respond, request)
     }
 
     #[test]
@@ -394,7 +352,6 @@ mod tests {
         assert_eq!(titles(serde_json::json!({"phase":"render","query":"","now":0,"clipboard":" \n "})), [PROMPT]);
         assert_eq!(titles(serde_json::json!({"phase":"render","query":"","now":0,"clipboard":null})), [PROMPT]);
         assert_eq!(titles(serde_json::json!({"phase":"plan","query":"x","now":0})), [ONLY_LISTS]);
-        assert_eq!(respond(b"not json"), items(message(NOT_UNDERSTOOD, None)));
     }
 
     #[test]
@@ -413,5 +370,6 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
         assert_eq!(manifest["permissions"], serde_json::json!(["clipboard"]));
         assert!(manifest.get("hosts").is_none() && manifest.get("storage").is_none());
+        check_manifest(MANIFEST, include_str!("lib.rs"), &[]);
     }
 }

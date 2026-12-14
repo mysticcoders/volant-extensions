@@ -96,8 +96,6 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "volant-case"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
  "volant-extension-kit",
 ]
 
@@ -105,8 +103,6 @@ dependencies = [
 name = "volant-characters"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
  "volant-extension-kit",
 ]
 
@@ -132,8 +128,6 @@ dependencies = [
 name = "volant-encode"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
  "volant-extension-kit",
 ]
 
@@ -149,8 +143,6 @@ dependencies = [
 name = "volant-fancytext"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
  "volant-extension-kit",
 ]
 
@@ -158,8 +150,6 @@ dependencies = [
 name = "volant-favicon"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
  "volant-extension-kit",
 ]
 
@@ -194,8 +184,6 @@ dependencies = [
 name = "volant-hash"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
  "volant-extension-kit",
 ]
 
@@ -275,8 +263,6 @@ dependencies = [
 name = "volant-sfsymbols"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
  "volant-extension-kit",
 ]
 

@@ -13,14 +13,11 @@
 //! 300 characters of a row's title and copies what it shows, so a longer result gets a row saying so,
 //! with its length, instead of a cut-off copy. Length counts every character except combining marks,
 //! which is never less than what Volant counts.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::volant_extension_output;
+use volant_extension_kit::{volant_extension, Badge, Item, Phase, Reply, Request, TextSource};
 
-const RENDER: &str = "render";
 const PROMPT: &str = "Type or copy some text to style it.";
 const PROMPT_DETAIL: &str = "With the field empty, Fancy Text reads the clipboard's text when it runs";
 const NOTHING_TO_STYLE: &str = "None of the styles change this text.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const FROM_CLIPBOARD: &str = "From clipboard";
 const FROM_TYPED: &str = "From typed text";
@@ -184,44 +181,9 @@ pub fn visible_length(text: &str) -> usize {
     text.chars().filter(|&c| !is_combining(c)).count()
 }
 
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    clipboard: Option<String>,
-}
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge with only text. Volant 0.3.8 and later show it in place of the extension's name.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge { text: String }
-
 /// Where the styled text came from, named in every row's subtitle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Source { Typed, Clipboard }
-
-impl Source {
-    fn label(self) -> &'static str {
-        match self { Source::Typed => FROM_TYPED, Source::Clipboard => FROM_CLIPBOARD }
-    }
-}
-
-/// The text to style: what was typed when it has more than whitespace, otherwise the clipboard's text
-/// when it does, otherwise nothing.
-fn input(request: &Request) -> Option<(&str, Source)> {
-    let has_text = |text: &str| !text.trim().is_empty();
-    if has_text(&request.query) { return Some((&request.query, Source::Typed)); }
-    request.clipboard.as_deref().filter(|text| has_text(text)).map(|text| (text, Source::Clipboard))
+fn label(source: TextSource) -> &'static str {
+    match source { TextSource::Typed => FROM_TYPED, TextSource::Clipboard => FROM_CLIPBOARD }
 }
 
 /// 1840 as "1,840".
@@ -231,18 +193,18 @@ fn thousands(value: usize) -> String {
 }
 
 /// A row whose title is `value`, so Return copies it, or one saying it is too long to copy from a row.
-fn result_row(value: String, style: Style, source: Source) -> Row {
-    let badges = vec![Badge { text: style.name().to_string() }];
+fn result_row(value: String, style: Style, source: TextSource) -> Item {
+    let badges = vec![Badge::plain(style.name().to_string())];
     let length = visible_length(&value);
     if length > MAXIMUM_TITLE {
         let title = [TOO_LONG_START, &thousands(length), TOO_LONG_END].concat();
-        return Row { title, subtitle: Some([source.label(), TOO_LONG_HINT].join(SEPARATOR)), badges };
+        return Item { title, subtitle: Some([label(source), TOO_LONG_HINT].join(SEPARATOR)), badges, ..Default::default() };
     }
-    Row { title: value, subtitle: Some(source.label().to_string()), badges }
+    Item { title: value, subtitle: Some(label(source).to_string()), badges, ..Default::default() }
 }
 
 /// One row per style whose result differs from the text and from every row before it.
-fn rows(text: &str, source: Source) -> Vec<Row> {
+fn rows(text: &str, source: TextSource) -> Vec<Item> {
     let original = text.trim();
     let mut seen: Vec<String> = Vec::new();
     let mut rows = Vec::new();
@@ -252,34 +214,32 @@ fn rows(text: &str, source: Source) -> Vec<Row> {
         seen.push(styled.clone());
         rows.push(result_row(styled, style, source));
     }
-    if rows.is_empty() { return message(NOTHING_TO_STYLE, Some(source.label())); }
+    if rows.is_empty() { return vec![message(NOTHING_TO_STYLE, label(source))]; }
     rows
 }
 
-fn message(title: &str, subtitle: Option<&str>) -> Vec<Row> {
-    vec![Row { title: title.to_string(), subtitle: subtitle.map(str::to_string), ..Default::default() }]
+/// A row with a title and a subtitle, such as a prompt.
+fn message(title: &str, subtitle: &str) -> Item {
+    Item { subtitle: Some(subtitle.to_string()), ..Item::titled(title) }
 }
 
-/// Handles one request and returns the reply Volant reads. The clipboard's text appears only in the
-/// styled rows, never logged or stored.
-pub fn respond(input_bytes: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input_bytes) else { return items(message(NOT_UNDERSTOOD, None)) };
-    if request.phase != RENDER { return items(message(ONLY_LISTS, None)); }
-    match input(&request) {
-        Some((text, source)) => items(rows(text, source)),
-        None => items(message(PROMPT, Some(PROMPT_DETAIL))),
-    }
+/// Styles the typed text, or the clipboard's when nothing is typed. The clipboard's text appears only
+/// in the styled rows, never logged or stored.
+fn respond(request: &Request) -> Result<Reply, String> {
+    if request.phase != Phase::Render { return Ok(Reply::message(ONLY_LISTS)); }
+    Ok(Reply::items(match request.text_or_clipboard() {
+        Some((text, source)) => rows(text, source),
+        None => vec![message(PROMPT, PROMPT_DETAIL)],
+    }))
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use volant_extension_kit::serde_json;
+    use volant_extension_kit::testing::{check_manifest, items};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
@@ -289,8 +249,7 @@ mod tests {
         0x1D4C4, 0x1D506, 0x1D50B, 0x1D50C, 0x1D515, 0x1D51D, 0x1D53A, 0x1D53F, 0x1D545, 0x1D547, 0x1D548, 0x1D549, 0x1D551];
 
     fn reply(request: serde_json::Value) -> Vec<serde_json::Value> {
-        let reply: serde_json::Value = serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap();
-        reply["items"].as_array().unwrap().clone()
+        items(respond, request)
     }
 
     #[test]
@@ -384,7 +343,7 @@ mod tests {
         assert_eq!(reply(serde_json::json!({"phase":"render","query":"","now":0}))[0]["title"], PROMPT);
         assert_eq!(reply(serde_json::json!({"phase":"render","query":"","now":0,"clipboard":"\n "}))[0]["title"], PROMPT);
         assert_eq!(reply(serde_json::json!({"phase":"plan","query":"x","now":0}))[0]["title"], ONLY_LISTS);
-        assert!(respond(b"{").contains(NOT_UNDERSTOOD));
+        assert!(volant_extension_kit::handle(b"{", respond).contains("does not understand"));
         for style in Style::ALL { assert!(style.name().len() <= 32); }
     }
 
@@ -393,5 +352,6 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
         assert_eq!(manifest["permissions"], serde_json::json!(["clipboard"]));
         assert!(manifest.get("hosts").is_none() && manifest.get("storage").is_none());
+        check_manifest(MANIFEST, include_str!("lib.rs"), &[]);
     }
 }

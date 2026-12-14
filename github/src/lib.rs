@@ -8,8 +8,8 @@
 //! Volant adds the owner's personal access token to requests to api.github.com itself, so this
 //! module never sees it. Older Volant versions without the dropdown pick the list from the first word
 //! instead: `github mine`, `github assigned`, `github involved`.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{age, encode_query, parse_rfc3339, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{age, encode_query, parse_rfc3339, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const SEARCH: &str = "https://api.github.com/search/issues?per_page=25&sort=updated&q=";
 const REPOSITORY_API: &str = "https://api.github.com/repos/";
@@ -21,13 +21,11 @@ const SEPARATOR: &str = " · ";
 const NUMBER_PREFIX: &str = "#";
 const AUTHOR_PREFIX: &str = "by ";
 const SPACE: &str = " ";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const UNREADABLE: &str = "GitHub sent a reply Volant could not read.";
 const REFUSED: &str = "GitHub refused the token. Update it in Settings, Extensions.";
 const NOTHING: &str = "GitHub returned nothing.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
 const ONLY_LISTS: &str = "This extension only lists.";
+const NO_MATCHES: &str = "Nothing matches that search.";
 const OK: i64 = 200;
 const UNAUTHORIZED: i64 = 401;
 const FORBIDDEN: i64 = 403;
@@ -42,21 +40,6 @@ const LISTS: &[(&str, &str, &str)] = &[
     ("assigned", "is:open assignee:@me archived:false", "Nothing open is assigned to you."),
     ("involved", "is:open involves:@me archived:false", "Nothing open involves you."),
 ];
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    now: i64,
-    #[serde(default)]
-    responses: Vec<Response>,
-    #[serde(default)]
-    filter: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Response { status: i64, body: String }
 
 #[derive(Deserialize)]
 struct Page { items: Vec<Hit> }
@@ -77,34 +60,6 @@ struct Hit {
 
 #[derive(Deserialize)]
 struct User { login: String }
-
-#[derive(Serialize, Default, Debug, PartialEq)]
-pub struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    symbol: Option<&'static str>,
-    text: String,
-}
-
-/// One explaining row, for an empty list or a failure.
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
-}
 
 /// The list to run and the search text: the dropdown's filter when Volant sent one, otherwise a list
 /// named by the query's first word, otherwise the first list with the whole query as text.
@@ -144,62 +99,60 @@ fn repository(api_url: &str) -> Option<&str> {
 
 /// One row for an issue or pull request: its repository, number, age and author as the subtitle, and
 /// comments and draft state as badges. Hits without a github.com link or a readable repository are skipped.
-fn row(hit: Hit, now: i64) -> Option<Row> {
+fn row(hit: Hit, now: i64) -> Option<Item> {
     let name = repository(&hit.repository_url)?;
     if !hit.html_url.starts_with(SITE) || hit.title.trim().is_empty() { return None; }
     let mut details = vec![format!("{name}{SPACE}{NUMBER_PREFIX}{}", hit.number)];
     if let Some(updated) = hit.updated_at.as_deref().and_then(parse_rfc3339) { details.push(age(now, updated)); }
     if let Some(user) = hit.user { details.push(format!("{AUTHOR_PREFIX}{}", user.login)); }
     let mut badges = Vec::new();
-    if hit.draft { badges.push(Badge { symbol: None, text: DRAFT.to_string() }); }
-    if hit.comments > 0 { badges.push(Badge { symbol: Some(COMMENTS), text: hit.comments.to_string() }); }
-    Some(Row {
+    if hit.draft { badges.push(Badge::plain(DRAFT.to_string())); }
+    if hit.comments > 0 { badges.push(Badge::new(COMMENTS, hit.comments.to_string())); }
+    Some(Item {
         title: hit.title,
         subtitle: Some(details.join(SEPARATOR)),
         url: Some(hit.html_url),
         secondary_url: Some(format!("{SITE}{name}")),
         secondary_title: Some(REPOSITORY_TITLE.to_string()),
         badges,
+        ..Default::default()
     })
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": [url_for(&request.query, request.filter.as_deref())] }).to_string(),
-        RENDER => items(render(&request)),
-        _ => items(vec![message(ONLY_LISTS)]),
+/// Plans the search for the chosen list, then renders its rows or an explaining row.
+fn respond(request: &Request) -> Result<Reply, String> {
+    match request.phase {
+        Phase::Plan => Ok(Reply::fetch(vec![url_for(&request.query, request.filter())])),
+        Phase::Render => render(request).map(Reply::items),
+        _ => Ok(Reply::message(ONLY_LISTS)),
     }
 }
 
-fn render(request: &Request) -> Vec<Row> {
-    let Some(response) = request.responses.first() else { return vec![message(NOTHING)] };
-    if response.status != OK { return vec![message(&failure(response.status))]; }
-    let Ok(page) = serde_json::from_str::<Page>(&response.body) else { return vec![message(UNREADABLE)] };
-    let rows: Vec<Row> = page.items.into_iter().filter_map(|hit| row(hit, request.now)).collect();
+/// The rows for the search's response, or the message explaining why there are none.
+fn render(request: &Request) -> Result<Vec<Item>, String> {
+    let response = request.responses.first().ok_or(NOTHING)?;
+    if response.status != OK { return Err(failure(response.status)); }
+    let page = serde_json::from_str::<Page>(&response.body).map_err(|_| UNREADABLE.to_string())?;
+    let rows: Vec<Item> = page.items.into_iter().filter_map(|hit| row(hit, request.now)).collect();
     if rows.is_empty() {
-        let ((_, _, empty), text) = list_for(&request.query, request.filter.as_deref());
-        return vec![message(if text.is_empty() { empty } else { "Nothing matches that search." })];
+        let ((_, _, empty), text) = list_for(&request.query, request.filter());
+        return Ok(vec![Item::titled(if text.is_empty() { *empty } else { NO_MATCHES })]);
     }
-    rows
+    Ok(rows)
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
+    /// The JSON Volant reads for a request.
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     #[test]
@@ -214,12 +167,10 @@ mod tests {
 
     #[test]
     fn every_planned_url_is_on_a_manifest_host() {
-        for query in ["", "mine", "repo:a/b is:closed", "C++ & you?"] {
-            for filter in [None, Some("review"), Some("mine"), Some("assigned"), Some("involved")] {
-                let url = url_for(query, filter);
-                assert!(manifest_permits(MANIFEST, &url), "{url}");
-            }
-        }
+        let filters = [None, Some("review"), Some("mine"), Some("assigned"), Some("involved")];
+        let urls: Vec<String> = ["", "mine", "repo:a/b is:closed", "C++ & you?"].iter()
+            .flat_map(|query| filters.iter().map(move |filter| url_for(query, *filter))).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
         let plan = reply(serde_json::json!({"phase":"plan","query":"","now":0,"filter":"involved"}));
         assert!(plan["fetch"][0].as_str().unwrap().contains("involves%3A%40me"));
     }

@@ -3,8 +3,8 @@
 //! the formula and the cask of that name and shows whichever exist: what it is, its version, its
 //! installs in the last 30 days and its site, plus a row whose Return copies its install command.
 //! Return on the first row opens its formulae.brew.sh page; Command-Return opens its homepage.
-use serde::{Deserialize, Serialize};
-use volant_extension_kit::{domain, volant_extension_output};
+use serde::Deserialize;
+use volant_extension_kit::{domain, volant_extension, Badge, Item, Phase, Reply, Request};
 
 const API: &str = "https://formulae.brew.sh/api/";
 const PAGE: &str = "https://formulae.brew.sh/";
@@ -21,27 +21,13 @@ const DISABLED: &str = "Disabled";
 const MONTH: &str = "30d";
 const INSTALLS: &str = " installs";
 const SEPARATOR: &str = " · ";
-const PLAN: &str = "plan";
-const RENDER: &str = "render";
 const PROMPT: &str = "Type a formula or cask name, such as wget.";
 const UNREADABLE: &str = "Homebrew sent a reply Volant could not read.";
-const NOT_UNDERSTOOD: &str = "Volant sent a request this extension does not understand.";
+const INVALID_NAME: &str = "Homebrew names use letters, digits and - . _ + @ only.";
 const ONLY_LISTS: &str = "This extension only lists.";
 const MAXIMUM_NAME: usize = 100;
 const OK: i64 = 200;
 const NOT_FOUND: i64 = 404;
-
-#[derive(Deserialize)]
-struct Request {
-    phase: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    responses: Vec<Response>,
-}
-
-#[derive(Deserialize)]
-struct Response { url: String, status: i64, body: String }
 
 #[derive(Deserialize)]
 struct Formula {
@@ -77,29 +63,6 @@ struct Cask {
 #[derive(Deserialize)]
 struct Analytics { install: std::collections::HashMap<String, std::collections::HashMap<String, i64>> }
 
-#[derive(Serialize, Default, Debug, PartialEq)]
-struct Row {
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryURL")]
-    secondary_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "secondaryTitle")]
-    secondary_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    badges: Vec<Badge>,
-}
-
-/// A row badge: a symbol Volant draws, if any, and a short text. Volant 0.3.8 and later show them.
-#[derive(Serialize, Debug, PartialEq)]
-struct Badge {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    symbol: Option<&'static str>,
-    text: String,
-}
-
 /// What both kinds of package share once read: the facts a row shows and how to install it.
 struct Package {
     kind: &'static str,
@@ -114,8 +77,8 @@ struct Package {
     install: String,
 }
 
-fn message(text: &str) -> Row {
-    Row { title: text.to_string(), ..Default::default() }
+fn message(text: &str) -> Item {
+    Item::titled(text)
 }
 
 /// The package name to look up: trimmed, lowercased, with spaces as hyphens, as Homebrew names them.
@@ -175,7 +138,7 @@ fn cask(body: &str) -> Option<Package> {
 }
 
 /// A package's two rows: what it is, and its install command, which Return copies.
-fn rows(package: Package) -> [Row; 2] {
+fn rows(package: Package) -> [Item; 2] {
     let mut details = Vec::new();
     if package.disabled { details.push(DISABLED.to_string()); } else if package.deprecated { details.push(DEPRECATED.to_string()); }
     details.push(package.kind.to_string());
@@ -183,37 +146,38 @@ fn rows(package: Package) -> [Row; 2] {
     if let Some(desc) = package.desc { details.push(desc); }
     if let Some(version) = package.version { details.push(version); }
     let mut badges = Vec::new();
-    if let Some(count) = package.installs { badges.push(Badge { symbol: None, text: format!("{}{INSTALLS}", thousands(count)) }); }
+    if let Some(count) = package.installs { badges.push(Badge::plain(format!("{}{INSTALLS}", thousands(count)))); }
     let homepage = package.homepage.filter(|link| link.starts_with("https://") || link.starts_with("http://"));
-    if let Some(site) = homepage.as_deref().and_then(domain) { badges.push(Badge { symbol: Some(SITE), text: site }); }
+    if let Some(site) = homepage.as_deref().and_then(domain) { badges.push(Badge::new(SITE, site)); }
     [
-        Row {
+        Item {
             title: package.name.clone(),
             subtitle: Some(details.join(SEPARATOR)),
             url: Some(format!("{PAGE}{}/{}", package.kind, package.name)),
             secondary_title: homepage.as_ref().map(|_| HOMEPAGE_TITLE.to_string()),
             secondary_url: homepage,
             badges,
+            ..Default::default()
         },
-        Row { title: package.install, subtitle: Some(INSTALL_HINT.to_string()), ..Default::default() },
+        Item { title: package.install, subtitle: Some(INSTALL_HINT.to_string()), ..Default::default() },
     ]
 }
 
-/// Handles one request and returns the reply Volant reads.
-pub fn respond(input: &[u8]) -> String {
-    let Ok(request) = serde_json::from_slice::<Request>(input) else { return items(vec![message(NOT_UNDERSTOOD)]) };
+/// Handles one request: the formula and cask URLs to fetch when planning, the packages found when
+/// rendering.
+fn respond(request: &Request) -> Result<Reply, String> {
     let Some(name) = name_for(&request.query) else {
-        let text = if request.query.trim().is_empty() { PROMPT } else { "Homebrew names use letters, digits and - . _ + @ only." };
-        return items(vec![message(text)]);
+        return Ok(Reply::message(if request.query.trim().is_empty() { PROMPT } else { INVALID_NAME }));
     };
-    match request.phase.as_str() {
-        PLAN => serde_json::json!({ "fetch": urls_for(&name) }).to_string(),
-        RENDER => items(render(&request, &name)),
-        _ => items(vec![message(ONLY_LISTS)]),
-    }
+    Ok(match request.phase {
+        Phase::Plan => Reply::fetch(urls_for(&name).to_vec()),
+        Phase::Render => Reply::items(render(request, &name)),
+        _ => Reply::message(ONLY_LISTS),
+    })
 }
 
-fn render(request: &Request, name: &str) -> Vec<Row> {
+/// The rows for the formula and cask replies: each package that exists, or why none was shown.
+fn render(request: &Request, name: &str) -> Vec<Item> {
     let [formula_url, cask_url] = urls_for(name);
     let mut found = Vec::new();
     let mut failed = None;
@@ -235,21 +199,17 @@ fn render(request: &Request, name: &str) -> Vec<Row> {
     }
 }
 
-fn items(rows: Vec<Row>) -> String {
-    serde_json::json!({ "items": rows }).to_string()
-}
-
-volant_extension_output!(respond);
+volant_extension!(respond);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use volant_extension_kit::manifest_permits;
+    use volant_extension_kit::testing::{check_manifest, run};
 
     const MANIFEST: &str = include_str!("../manifest.json");
 
     fn reply(request: serde_json::Value) -> serde_json::Value {
-        serde_json::from_str(&respond(request.to_string().as_bytes())).unwrap()
+        run(respond, request)
     }
 
     fn render(query: &str, formula: (i64, &str), cask: (i64, &str)) -> Vec<serde_json::Value> {
@@ -273,9 +233,9 @@ mod tests {
 
     #[test]
     fn plans_ask_for_the_formula_and_the_cask_on_the_manifest_host() {
-        for query in ["wget", "visual studio code", "python@3.13", "c++"] {
-            for url in urls_for(&name_for(query).unwrap()) { assert!(manifest_permits(MANIFEST, &url), "{url}"); }
-        }
+        let urls: Vec<String> = ["wget", "visual studio code", "python@3.13", "c++"].iter()
+            .flat_map(|query| urls_for(&name_for(query).unwrap())).collect();
+        check_manifest(MANIFEST, include_str!("lib.rs"), &urls);
         let plan = reply(serde_json::json!({"phase":"plan","query":"wget","now":0}));
         assert_eq!(plan["fetch"], serde_json::json!(["https://formulae.brew.sh/api/formula/wget.json", "https://formulae.brew.sh/api/cask/wget.json"]));
         assert_eq!(reply(serde_json::json!({"phase":"plan","query":" ","now":0}))["items"][0]["title"], PROMPT);

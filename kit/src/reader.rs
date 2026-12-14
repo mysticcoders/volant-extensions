@@ -7,7 +7,7 @@
 //! once anything is hidden, and ask Volant to say when they are opened so they can show as read.
 use serde::{Deserialize, Serialize};
 
-use crate::{Action, Item, Reply, Request};
+use crate::{Action, Item, Phase, Reply, Request};
 
 const MAX_PINNED: usize = 30;
 const MAX_HIDDEN: usize = 200;
@@ -106,23 +106,23 @@ fn remember(list: &mut Vec<String>, value: &str, limit: usize) {
 }
 
 fn action(id: &str, title: &str) -> Action {
-    Action { id: id.to_string(), title: title.to_string() }
+    Action::new(id, title)
 }
 
 /// Handles the `action` and `opened` phases for a reader: finds the row's key with `key_of` from its
 /// discussion link and its domain with `domain_of` from its link, applies the change and saves.
 /// Returns `None` for other phases so the reader handles plan and render itself.
 pub fn handle_change(request: &Request, key_of: fn(&str) -> Option<String>, domain_of: fn(&str) -> Option<String>) -> Option<Result<Reply, String>> {
-    let action = match request.phase.as_str() {
-        "action" => request.action.clone()?,
-        OPENED => OPENED.to_string(),
+    let action = match request.phase {
+        Phase::Action => request.action.clone()?,
+        Phase::Opened => OPENED.to_string(),
         _ => return None,
     };
     let row = request.item.as_ref()?;
     let Some(key) = row.secondary_url.as_deref().and_then(key_of) else { return Some(Err(UNKNOWN_ACTION.to_string())) };
     let domain = row.url.as_deref().and_then(domain_of);
     let mut state = State::load(request);
-    Some(state.apply(&action, &key, domain.as_deref()).map(|_| Reply::Save(state.to_value())))
+    Some(state.apply(&action, &key, domain.as_deref()).map(|_| Reply::save(state.to_value())))
 }
 
 #[cfg(test)]

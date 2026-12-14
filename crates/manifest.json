@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.crates",
   "name": "crates.io",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "crates.wasm",
   "capabilities": [],
   "hosts": [
@@ -10,7 +10,7 @@
   ],
   "output": "items",
   "timeoutSeconds": 2,
-  "sha256": "7fe753334f4efe40bcf4a6cd24ecba2503bfe0a487d85b1c4751955936e8f32b",
+  "sha256": "ecd9bb1e367d7bd75fc8126fcbee90e2b779bb8ad8772d7a39498a3ad25bfe0f",
   "icon": "icon.webp",
   "iconSha256": "cf507258e95f25707be7b181c1cebd6387a01c4ebe2bbc6ac87d7e614e6eafd4",
   "mode": "search",

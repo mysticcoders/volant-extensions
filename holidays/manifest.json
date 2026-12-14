@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.holidays",
   "name": "Public Holidays",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "module": "holidays.wasm",
   "capabilities": [],
   "hosts": [
@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Filter holidays, or type a country code",
   "timeoutSeconds": 2,
-  "sha256": "37c6558939097c2cf4377a6398804bd4bf81e9cd6a3dfa87ec241560808e951b",
+  "sha256": "346a9fe6529453fe55cd5b354334fd67cc6d3032d52d581481b3294091dcf189",
   "icon": "icon.webp",
   "preferences": [
     {
