@@ -32,6 +32,7 @@ Extensions for [Volant](https://usevolant.com), the macOS launcher. Each folder 
 | [Google Fonts](fonts) | Rust | `google fonts`, `google fonts <name>` | `api.fontsource.org` | Font families matching a name, or one category's, with weights, styles and the Fontsource install command |
 | [Svgl](svgl) | Rust | `svgl <brand>` | `api.svgl.app`, `svgl.app`, `cdn.jsdelivr.net` | Brand logos from svgl and Simple Icons matching a name, with their SVGs ready to copy |
 | [Get Favicon](favicon) | Rust | `get favicon <domain>` | `t1.gstatic.com`, `icons.duckduckgo.com` | A site's icon as a PNG or ICO, ready to copy |
+| [Home Assistant](homeassistant) | Rust | `home assistant`, `home assistant <name or room>` | Your own Home Assistant address | Lights, switches, fans, covers and locks; toggles them, and pins devices to a widget |
 
 Return opens a story or package; Command-Return opens its discussion, homepage or repository in your browser.
 
@@ -124,6 +125,18 @@ helper downloads and shrinks it. A site neither service knows gets a placeholder
 Volant refuses to copy. A site's own SVG
 or touch icon is out of reach, because Volant lets an extension read only the fixed hosts its manifest
 lists. Return opens the icon and Command-Return the site.
+
+Home Assistant asks for your Home Assistant's https address (such as your Home Assistant Cloud
+address, or your own domain with an optional port) and a long-lived access token when you enable it.
+Volant lets only this extension reach that address, keeps the token in your Keychain and adds it only to
+requests for that address. Each list reads one compact list of lights, switches, input booleans, fans,
+covers and locks with their rooms, by sending a fixed template to `/api/template`, the one path its
+manifest lets it read with a POST, so it stays small however large your install is. Type a name or room
+to narrow it, or pick Lights, Switches, Covers, Locks or Fans from the dropdown. Return toggles the device,
+or locks an unlocked lock; unlocking is only in the Actions menu (Command-K), with Turn On, Turn Off, Open
+and Close, so a stray Return never unlocks a door. Show in Widget pins up to eight devices to its Home
+widget. Plain http and local addresses such as `homeassistant.local` aren't supported. It needs a Volant
+release with extension servers (after 0.4.15), and isn't in the catalog until one ships.
 
 In Hacker News and Lobsters, a story's Actions (Command-K) can pin it, hide it, or hide every story
 from its domain; Show Hidden Stories brings them back, and stories you open show as read. Pinned
@@ -333,9 +346,10 @@ touch icons; npm, PyPI and Docker Hub use their logos from the npm, PyPI and Doc
 avatars; crates.io uses the Cargo logo from the crates.io repository; each is converted to a 128-pixel
 WebP. Apple HIG uses developer.apple.com's touch icon and Google Fonts the touch icon fonts.google.com
 links, each converted the same way. Svgl uses the app icon from svgl.app's web manifest.
-Meteo Weather, Service Status, Public Holidays, Characters, Fancy Text, SF Symbols and Get Favicon use original
+Meteo Weather, Service Status, Public Holidays, Characters, Fancy Text, SF Symbols, Get Favicon and Home Assistant use original
 art (`meteo/icon.svg`, `status/icon.svg`, `holidays/icon.svg`, `characters/icon.svg`,
-`fancytext/icon.svg`, `sfsymbols/icon.svg`, `favicon/icon.svg`); SF Symbols does not use Apple's app icon. Hacker News and the Y Combinator logo are trademarks of Y Combinator; the
+`fancytext/icon.svg`, `sfsymbols/icon.svg`, `favicon/icon.svg`, `homeassistant/icon.svg`); SF Symbols does not use Apple's app icon,
+and Home Assistant does not use the Home Assistant logo. Hacker News and the Y Combinator logo are trademarks of Y Combinator; the
 Lobsters name and logo belong to Lobsters; Todoist is a trademark of Doist; GitHub and the Invertocat logo are trademarks of GitHub, Inc.; the
 Homebrew name and logo belong to the Homebrew project; npm is a trademark of
 npm, Inc., part of GitHub; Wikipedia and its logo are trademarks of the Wikimedia Foundation; Rust,
@@ -348,7 +362,8 @@ Cloudflare is a trademark of Cloudflare, Inc.; Apple, the Apple logo, Apple Maps
 Interface Guidelines are trademarks of Apple Inc.; Google Fonts is a trademark of Google LLC; Fontsource
 belongs to the Fontsource project; the svgl name and logo belong to the svgl project, and each logo in its
 library to its owner; Simple Icons' icons are CC0, and each brand mark remains its owner's trademark;
-DuckDuckGo is a trademark of Duck Duck Go, Inc.; Google is a trademark of Google LLC. These extensions
+DuckDuckGo is a trademark of Duck Duck Go, Inc.; Google is a trademark of Google LLC; Home Assistant is a
+trademark of the Open Home Foundation. These extensions
 are unofficial and not endorsed by any of them, and the MIT license below covers the code, not these marks.
 
 ## Dependency audit

@@ -1,0 +1,72 @@
+{
+  "abiVersion": 1,
+  "id": "community.volant.homeassistant",
+  "name": "Home Assistant",
+  "version": "0.1.0",
+  "module": "homeassistant.wasm",
+  "capabilities": [],
+  "output": "items",
+  "storage": true,
+  "servers": [
+    {
+      "id": "home",
+      "title": "Home Assistant address",
+      "help": "The https address you open Home Assistant at, such as your Home Assistant Cloud address.",
+      "placeholder": "https://abcd1234.ui.nabu.casa",
+      "readPaths": [
+        "/api/template"
+      ]
+    }
+  ],
+  "secrets": [
+    {
+      "id": "token",
+      "title": "Long-lived access token",
+      "help": "Create one in Home Assistant: your profile, Security, Long-lived access tokens.",
+      "server": "home",
+      "header": "Authorization",
+      "prefix": "Bearer "
+    }
+  ],
+  "mode": "list",
+  "placeholder": "Find a light, switch or lock",
+  "filters": [
+    {
+      "id": "all",
+      "title": "All"
+    },
+    {
+      "id": "lights",
+      "title": "Lights"
+    },
+    {
+      "id": "switches",
+      "title": "Switches"
+    },
+    {
+      "id": "covers",
+      "title": "Covers"
+    },
+    {
+      "id": "locks",
+      "title": "Locks"
+    },
+    {
+      "id": "fans",
+      "title": "Fans"
+    }
+  ],
+  "widgets": [
+    {
+      "name": "home",
+      "title": "Home",
+      "query": "pinned",
+      "intervalMinutes": 5,
+      "color": "teal"
+    }
+  ],
+  "timeoutSeconds": 2,
+  "sha256": "c048be9d1678f3527ab5a6f1b4edff2412b83897a927421aecde16e0aa0785c9",
+  "icon": "icon.webp",
+  "iconSha256": "f859d2e21fe0f8b7de3b762647d6431776f576c4bc2e4e69ddcfbadc6d3cfbc5"
+}
