@@ -1,0 +1,6 @@
+{
+  "summary": "Find your Home Assistant lights, switches, fans, covers and locks by name or room, toggle them, and pin them to a widget.",
+  "publisher": "Mystic Coders",
+  "license": "MIT",
+  "notes": "Needs Volant 0.4.16 or later. Asks for your Home Assistant's https address (such as your Home Assistant Cloud address) and a long-lived access token, which Volant keeps in your Keychain and sends only to that address. At home it can use a local address instead, only on Wi-Fi networks you choose. Return never unlocks a door. Not affiliated with Home Assistant or the Open Home Foundation."
+}

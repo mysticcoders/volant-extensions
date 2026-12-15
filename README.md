@@ -138,8 +138,8 @@ and Close, so a stray Return never unlocks a door. Show in Widget pins up to eig
 widget. At home it can use a local address instead, such as `http://homeassistant.local:8123` or
 `http://192.168.1.10:8123`: give it with your home Wi-Fi names (Use Current Network fills one in), and
 Volant uses it only while your Mac is on one of those networks, and the https address everywhere else.
-Either address alone works; with only a local one, it works only at home. It needs a Volant release with
-extension servers (after 0.4.15), and isn't in the catalog until one ships.
+Either address alone works; with only a local one, it works only at home. It needs Volant 0.4.16 or
+later.
 
 In Hacker News and Lobsters, a story's Actions (Command-K) can pin it, hide it, or hide every story
 from its domain; Show Hidden Stories brings them back, and stories you open show as read. Pinned
@@ -205,7 +205,7 @@ stories and domains, and read state both readers use, with every list capped wel
 
 ## Widgets and row tones
 
-A list extension can offer up to two widgets for the row above Volant's launcher results (Volant 0.4.15
+A list extension can offer up to two widgets for the row above Volant's launcher results (Volant 0.4.16
 and later). A widget is the extension's own list for a query, drawn by Volant as a card: the same module,
 hosts and approvals as running it, so it asks for no new access and needs no new code.
 
