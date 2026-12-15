@@ -16,6 +16,7 @@ Usage:
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 MAX_MODULE_BYTES = 2 * 1024 * 1024
@@ -140,6 +141,9 @@ def problems(manifest, data):
         found.append(f"module is {len(data)} bytes, over the {MAX_MODULE_BYTES}-byte limit")
     if hashlib.sha256(data).hexdigest() != manifest.get("sha256"):
         found.append("manifest sha256 does not match the module; run ./build.sh and commit it")
+    minimum = manifest.get("minimumVolant")
+    if minimum is not None and not (isinstance(minimum, str) and re.fullmatch(r"\d{1,4}\.\d{1,4}(\.\d{1,4})?", minimum)):
+        found.append(f"minimumVolant {minimum!r} is not a version such as 0.4.16")
     imports, exports, memories = inspect(data)
     if len(memories) != 1:
         found.append(f"module has {len(memories)} memories instead of one")
