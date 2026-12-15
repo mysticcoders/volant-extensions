@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["kit", "case", "characters", "crates", "docker", "encode", "fancytext", "favicon", "fonts", "github", "hackernews", "hash", "hig", "holidays", "homeassistant", "homebrew", "lobsters", "maps", "mdn", "meteo", "pypi", "sfsymbols", "stackoverflow", "status", "svgl", "todoist", "wordcount"]
+members = ["kit", "case", "characters", "crates", "docker", "encode", "fancytext", "favicon", "fonts", "github", "hackernews", "hash", "hig", "holidays", "homeassistant", "homebrew", "lobsters", "maps", "mdn", "meteo", "pypi", "sfsymbols", "stackoverflow", "status", "svgl", "todoist", "wordcount", "yearprogress"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
