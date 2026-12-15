@@ -5,7 +5,7 @@
 //! the Mac's UTC offset and first weekday (Volant 0.4.18 and later), so periods start at the owner's
 //! midnight rather than UTC's. The offset is the one in effect now, so a period that began before a
 //! daylight saving change is off by that hour, about 0.01% of a year.
-use volant_extension_kit::{volant_progress_extension, Badge, Item, LocalTime, ProgressItem, ProgressReply, Request};
+use volant_extension_kit::{volant_progress_extension, Badge, Boxes, Item, LocalTime, ProgressItem, ProgressReply, Request};
 
 const DAY: i64 = 86_400;
 const SEPARATOR: &str = " · ";
@@ -15,6 +15,8 @@ const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursd
 const RANGE_HELP: &str = "Write each range as a name and two dates, such as Launch 2027-01-06 to 2027-03-28";
 const NO_MATCH: &str = "No period matches";
 const MAX_RANGES: usize = 20;
+/// The most days a range draws as boxes; Volant draws at most 400, and a longer range keeps its bar.
+const MAX_RANGE_BOXES: i64 = 371;
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
@@ -64,6 +66,19 @@ impl Span {
     fn days_left(&self, local: i64) -> i64 {
         self.end.div_euclid(DAY) - local.div_euclid(DAY)
     }
+
+    /// The span's days as boxes in week columns, like a contribution graph: one row per weekday from
+    /// `first_weekday`, the first day placed on its weekday, and every day before today filled.
+    fn day_boxes(&self, local: i64, first_weekday: i64) -> Boxes {
+        let (start, total) = (self.start.div_euclid(DAY), (self.end - self.start) / DAY);
+        let filled = (local.div_euclid(DAY) - start).clamp(0, total);
+        Boxes { total: total as u32, filled: filled as u32, columns: None, rows: Some(7), leading: Some(weekday_place(start, first_weekday) as u32) }
+    }
+}
+
+/// Where a day falls in a week starting on `first_weekday` (0 is Sunday), from 0.
+fn weekday_place(day: i64, first_weekday: i64) -> i64 {
+    ((day + 4).rem_euclid(7) - first_weekday).rem_euclid(7)
 }
 
 /// "1 day" or "17 days".
@@ -94,11 +109,13 @@ fn time_left(seconds: i64) -> String {
     }
 }
 
-/// One row: its title, what it says about the period, how far along it is, and words it answers to.
+/// One row: its title, what it says about the period, how far along it is, the boxes that show it, and
+/// words it answers to.
 struct Row {
     title: String,
     subtitle: String,
     fraction: f64,
+    boxes: Option<Boxes>,
     words: &'static str,
 }
 
@@ -116,13 +133,21 @@ fn periods(local: i64, first_weekday: i64) -> Vec<Row> {
     let week_start = today - (weekday - first_weekday).rem_euclid(7);
     let week_span = Span::days(week_start, week_start + 7);
     let day_span = Span::days(today, today + 1);
+    let month_days = (month_span.end - month_span.start) / DAY;
+    let month_boxes = Boxes { total: month_days as u32, filled: (today - month_span.start / DAY) as u32, columns: Some(7), rows: None,
+                              leading: Some(weekday_place(month_span.start / DAY, first_weekday) as u32) };
+    let week_boxes = Boxes { total: 7, filled: (today - week_start) as u32, columns: None, rows: None, leading: None };
+    let hour_boxes = Boxes { total: 24, filled: ((local - today * DAY) / 3600) as u32, columns: Some(12), rows: None, leading: None };
     vec![
-        Row { title: year.to_string(), subtitle: day_progress(&year_span, local), fraction: year_span.fraction(local), words: "year" },
-        Row { title: format!("Q{}", quarter + 1), subtitle: day_progress(&quarter_span, local), fraction: quarter_span.fraction(local), words: "quarter" },
-        Row { title: MONTHS[(month - 1) as usize].into(), subtitle: day_progress(&month_span, local), fraction: month_span.fraction(local), words: "month" },
+        Row { title: year.to_string(), subtitle: day_progress(&year_span, local), fraction: year_span.fraction(local),
+              boxes: Some(year_span.day_boxes(local, first_weekday)), words: "year" },
+        Row { title: format!("Q{}", quarter + 1), subtitle: day_progress(&quarter_span, local), fraction: quarter_span.fraction(local),
+              boxes: Some(quarter_span.day_boxes(local, first_weekday)), words: "quarter" },
+        Row { title: MONTHS[(month - 1) as usize].into(), subtitle: day_progress(&month_span, local), fraction: month_span.fraction(local),
+              boxes: Some(month_boxes), words: "month" },
         Row { title: "This Week".into(), subtitle: format!("{}{SEPARATOR}{} left", WEEKDAYS[weekday as usize], days(week_span.days_left(local))),
-              fraction: week_span.fraction(local), words: "week" },
-        Row { title: "Today".into(), subtitle: time_left(day_span.end - local), fraction: day_span.fraction(local), words: "day today" },
+              fraction: week_span.fraction(local), boxes: Some(week_boxes), words: "week" },
+        Row { title: "Today".into(), subtitle: time_left(day_span.end - local), fraction: day_span.fraction(local), boxes: Some(hour_boxes), words: "day today" },
     ]
 }
 
@@ -160,8 +185,9 @@ fn parse_range(entry: &str) -> Result<(String, i64, i64), String> {
     Ok((name.into(), start, last + 1))
 }
 
-/// A row for a named range: how far through it today is, or when it starts or ended.
-fn range_row(name: String, start: i64, end: i64, local: i64) -> Row {
+/// A row for a named range: how far through it today is, or when it starts or ended, with a box for each
+/// day when it is short enough to draw.
+fn range_row(name: String, start: i64, end: i64, local: i64, first_weekday: i64) -> Row {
     let span = Span::days(start, end);
     let today = local.div_euclid(DAY);
     let year = civil_from_days(today).0;
@@ -173,7 +199,8 @@ fn range_row(name: String, start: i64, end: i64, local: i64) -> Row {
     } else {
         format!("{} left", days(span.days_left(local)))
     };
-    Row { title: name, subtitle: format!("{dates}{SEPARATOR}{state}"), fraction: span.fraction(local), words: "" }
+    let boxes = (end - start <= MAX_RANGE_BOXES).then(|| span.day_boxes(local, first_weekday));
+    Row { title: name, subtitle: format!("{dates}{SEPARATOR}{state}"), fraction: span.fraction(local), boxes, words: "" }
 }
 
 /// The calendar periods, then the owner's ranges, filtered by what's typed.
@@ -186,23 +213,30 @@ fn respond(request: &Request) -> Result<ProgressReply, String> {
         _ => i64::from(first_weekday.clamp(1, 7)) - 1,
     };
     let decimals = if request.preferences.string("precision", "whole") == "tenths" { 1 } else { 0 };
+    let show_boxes = request.preferences.string("rowStyle", "boxes") == "boxes";
     let mut rows = periods(local, first_weekday);
     let mut unreadable = Vec::new();
     for entry in request.preferences.string("ranges", "").split([';', '\n']).map(str::trim).filter(|entry| !entry.is_empty()).take(MAX_RANGES) {
         match parse_range(entry) {
-            Ok((name, start, end)) => rows.push(range_row(name, start, end, local)),
+            Ok((name, start, end)) => rows.push(range_row(name, start, end, local, first_weekday)),
             Err(entry) => unreadable.push(entry),
         }
     }
     let query = request.query.trim().to_lowercase();
     let mut items: Vec<ProgressItem> = rows.into_iter()
         .filter(|row| query.is_empty() || row.title.to_lowercase().contains(&query) || row.words.contains(&query))
-        .map(|row| ProgressItem::new(Item {
-            title: row.title,
-            subtitle: Some(row.subtitle),
-            badges: vec![Badge { symbol: None, text: percent(row.fraction, decimals) }],
-            ..Default::default()
-        }, Some(row.fraction)))
+        .map(|row| {
+            let item = ProgressItem::new(Item {
+                title: row.title,
+                subtitle: Some(row.subtitle),
+                badges: vec![Badge { symbol: None, text: percent(row.fraction, decimals) }],
+                ..Default::default()
+            }, Some(row.fraction));
+            match row.boxes.filter(|_| show_boxes) {
+                Some(boxes) => item.with_boxes(boxes),
+                None => item,
+            }
+        })
         .collect();
     if query.is_empty() {
         items.extend(unreadable.into_iter().map(|entry| ProgressItem::new(Item {
@@ -308,6 +342,23 @@ mod tests {
         assert_eq!(named[4].0, "Couldn’t read “Backwards 2027-01-02 2027-01-01”");
         assert_eq!((rows[6]["progress"].as_f64(), rows[7]["progress"].as_f64()), (Some(0.0), Some(1.0)));
         assert_eq!(rows[8]["tone"], "warning");
+    }
+
+    #[test]
+    fn periods_carry_boxes_laid_out_by_week_and_calendar() {
+        let periods = rows(pacific(json!({})));
+        assert_eq!(periods[0]["boxes"], json!({"total": 365, "filled": 348, "rows": 7, "leading": 4}), "Jan 1 2026 was a Thursday");
+        assert_eq!(periods[1]["boxes"], json!({"total": 92, "filled": 75, "rows": 7, "leading": 4}), "Oct 1 was a Thursday too");
+        assert_eq!(periods[2]["boxes"], json!({"total": 31, "filled": 14, "columns": 7, "leading": 2}), "Dec 1 was a Tuesday");
+        assert_eq!(periods[3]["boxes"], json!({"total": 7, "filled": 2}));
+        assert_eq!(periods[4]["boxes"], json!({"total": 24, "filled": 22, "columns": 12}), "two rows of twelve hours");
+        let monday = rows(pacific(json!({"localTime": {"utcOffset": PACIFIC, "firstWeekday": 2}})));
+        assert_eq!(monday[2]["boxes"]["leading"], 1, "Monday-first, Tuesday the 1st takes the second place");
+        let bars = rows(pacific(json!({"preferences": {"rowStyle": "bars"}})));
+        assert!(bars.iter().all(|row| row.get("boxes").is_none()));
+        let ranges = rows(pacific(json!({"preferences": {"ranges": "Sprint 2026-12-01 to 2026-12-14; Decade 2020-01-01 to 2029-12-31"}})));
+        assert_eq!(ranges[5]["boxes"], json!({"total": 14, "filled": 14, "rows": 7, "leading": 2}));
+        assert!(ranges[6].get("boxes").is_none(), "a decade is too many days to draw");
     }
 
     #[test]

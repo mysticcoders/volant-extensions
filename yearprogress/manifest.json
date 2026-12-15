@@ -12,7 +12,7 @@
   "mode": "list",
   "placeholder": "Filter by year, quarter, month, week, today or a range",
   "timeoutSeconds": 2,
-  "sha256": "1545cc4d68a0a18ebab4db9297afb0e2547319beacd4f07fd5b51fc0af70fe46",
+  "sha256": "5911e1e274e08981103f2d4c457f1bb52467ff7da7dd3297c68a9834bb6c90e7",
   "icon": "icon.webp",
   "iconSha256": "65bd22c0529450de580c81b4a92a77f1537a56dc3f3148ac68a7ba7e3c855c4e",
   "preferences": [
@@ -54,6 +54,23 @@
       ]
     },
     {
+      "id": "rowStyle",
+      "type": "dropdown",
+      "title": "Rows Show",
+      "description": "Each period as boxes, one per day or hour, or as a bar",
+      "default": "boxes",
+      "choices": [
+        {
+          "id": "boxes",
+          "title": "Boxes"
+        },
+        {
+          "id": "bars",
+          "title": "Bars"
+        }
+      ]
+    },
+    {
       "id": "ranges",
       "type": "text",
       "title": "Date Ranges",
@@ -63,6 +80,13 @@
     }
   ],
   "widgets": [
+    {
+      "name": "boxes",
+      "title": "Year in Boxes",
+      "intervalMinutes": 15,
+      "color": "teal",
+      "template": "boxes"
+    },
     {
       "name": "year",
       "title": "Year Progress",

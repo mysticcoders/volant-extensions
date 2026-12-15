@@ -435,13 +435,39 @@ pub struct ProgressItem {
     pub item: Item,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<f64>,
+    /// The same progress as boxes, one per unit, drawn in place of the bar (Volant 0.4.18 and later).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boxes: Option<Boxes>,
 }
 
 impl ProgressItem {
     #[inline]
     pub fn new(item: Item, progress: Option<f64>) -> ProgressItem {
-        ProgressItem { item, progress }
+        ProgressItem { item, progress, boxes: None }
     }
+
+    /// Also draws the progress as boxes.
+    #[inline]
+    pub fn with_boxes(self, boxes: Boxes) -> ProgressItem {
+        ProgressItem { boxes: Some(boxes), ..self }
+    }
+}
+
+/// Progress as boxes, one per unit, such as the days of a year: boxes before `filled` are done, the one
+/// at `filled` is the current one. Lay them out in `columns` (left to right, then down, such as 7 for a
+/// month as a calendar) or `rows` (top to bottom, then across, such as 7 for a year by week), or leave
+/// both out for one line; `leading` empty places come first, such as the weekdays before the 1st. Volant
+/// draws at most 400 boxes and 60 to a line, and drops boxes it can't draw as declared.
+#[derive(Serialize)]
+pub struct Boxes {
+    pub total: u32,
+    pub filled: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leading: Option<u32>,
 }
 
 /// The reply of an extension whose rows carry progress: its rows and, optionally, a new storage
@@ -493,8 +519,8 @@ mod tests {
     const VOLANT_NETWORK: &str = "../../volant/Core/Sources/VolantCore/Extensions/ExtensionNetwork.swift";
     const REQUEST_FIELDS: [&str; 15] = ["phase", "query", "now", "responses", "storage", "action", "item", "state", "units",
                                          "location", "filter", "preferences", "clipboard", "servers", "localTime"];
-    const ITEM_FIELDS: [&str; 15] = ["title", "subtitle", "url", "secondaryURL", "secondaryTitle", "actions", "onOpen",
-                                      "primaryAction", "symbol", "badges", "copy", "image", "forecast", "tone", "progress"];
+    const ITEM_FIELDS: [&str; 16] = ["title", "subtitle", "url", "secondaryURL", "secondaryTitle", "actions", "onOpen",
+                                      "primaryAction", "symbol", "badges", "copy", "image", "forecast", "tone", "progress", "boxes"];
     const REPLY_FIELDS: [&str; 4] = ["items", "storage", "notice", "text"];
 
     /// Every row field set, so serializing it names each field the kit writes.
@@ -524,7 +550,8 @@ mod tests {
 
     #[test]
     fn the_kit_writes_every_row_field_volant_reads() {
-        let value = serde_json::to_value(ProgressItem::new(full_item(), Some(0.5))).unwrap();
+        let boxes = Boxes { total: 7, filled: 2, columns: None, rows: None, leading: None };
+        let value = serde_json::to_value(ProgressItem::new(full_item(), Some(0.5)).with_boxes(boxes)).unwrap();
         let mut written: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
         let mut expected = ITEM_FIELDS.to_vec();
         written.sort_unstable();
