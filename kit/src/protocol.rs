@@ -189,7 +189,7 @@ pub struct Item {
     /// not know are ignored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
-    /// How the row reads at a glance: "positive", "warning", "critical" or "info". Volant 0.4.15 and
+    /// How the row reads at a glance: "positive", "warning", "critical" or "info". Volant 0.4.16 and
     /// later draw it as a colored dot; tones Volant does not know are ignored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tone: Option<String>,
