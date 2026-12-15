@@ -2,7 +2,7 @@
   "abiVersion": 1,
   "id": "community.volant.homeassistant",
   "name": "Home Assistant",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "module": "homeassistant.wasm",
   "capabilities": [],
   "output": "items",
@@ -11,11 +11,12 @@
     {
       "id": "home",
       "title": "Home Assistant address",
-      "help": "The https address you open Home Assistant at, such as your Home Assistant Cloud address.",
+      "help": "The https address you open Home Assistant at away from home, such as your Home Assistant Cloud address. At home, Volant can use a local address instead.",
       "placeholder": "https://abcd1234.ui.nabu.casa",
       "readPaths": [
         "/api/template"
-      ]
+      ],
+      "local": true
     }
   ],
   "secrets": [
