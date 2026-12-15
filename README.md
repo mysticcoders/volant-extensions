@@ -135,8 +135,11 @@ manifest lets it read with a POST, so it stays small however large your install 
 to narrow it, or pick Lights, Switches, Covers, Locks or Fans from the dropdown. Return toggles the device,
 or locks an unlocked lock; unlocking is only in the Actions menu (Command-K), with Turn On, Turn Off, Open
 and Close, so a stray Return never unlocks a door. Show in Widget pins up to eight devices to its Home
-widget. Plain http and local addresses such as `homeassistant.local` aren't supported. It needs a Volant
-release with extension servers (after 0.4.15), and isn't in the catalog until one ships.
+widget. At home it can use a local address instead, such as `http://homeassistant.local:8123` or
+`http://192.168.1.10:8123`: give it with your home Wi-Fi names (Use Current Network fills one in), and
+Volant uses it only while your Mac is on one of those networks, and the https address everywhere else.
+Either address alone works; with only a local one, it works only at home. It needs a Volant release with
+extension servers (after 0.4.15), and isn't in the catalog until one ships.
 
 In Hacker News and Lobsters, a story's Actions (Command-K) can pin it, hide it, or hide every story
 from its domain; Show Hidden Stories brings them back, and stories you open show as read. Pinned
