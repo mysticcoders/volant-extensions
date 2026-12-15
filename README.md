@@ -333,6 +333,12 @@ listing matching versions. Volant versions that read it turn off installed copie
 owner checks the catalog, show the reason, and refuse to enable or reinstall them; updating past the
 revoked module clears it.
 
+An extension that needs a newer Volant declares it in its manifest, such as `"minimumVolant": "0.4.16"`
+(two or three numbers; `tools/check-module.py` checks the form). The catalog repeats it in the signed
+listing, and Volant from the version after 0.4.16 shows "Needs Volant 0.4.16 or later" instead of
+Install, never offers that update, and won't load it from the Extensions folder. Versions that predate
+the field ignore it, so also say what's needed in the listing's notes. Home Assistant declares 0.4.16.
+
 Merging to `main` publishes, so review an extension's source, hosts and license before merging it.
 To add one, give its folder a `listing.json`:
 
