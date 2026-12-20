@@ -263,13 +263,15 @@ an enabled extension off on update. The full rules are in Volant's
 
 ```sh
 tools/new-extension.py rust wordcount --name "Word Count" --id com.example.wordcount
+tools/new-extension.py swift wordcount --name "Word Count"
 tools/new-extension.py typescript wordcount --name "Word Count"
 tools/new-extension.py python wordcount --name "Word Count"
 ```
 
 Each creates a folder holding the same small list extension, which shows the typed text with its
 character and word counts, plus a test and a manifest that `./build.sh` completes with the module's
-hash. Rust uses the `kit` crate (ABI 1) and joins the Cargo workspace. TypeScript (ABI 2, through
+hash. Rust uses the `kit` crate (ABI 1) and joins the Cargo workspace. Swift (ABI 1, through
+Embedded Swift) is a Swift package with its own small kit; see [Swift](#swift) below. TypeScript (ABI 2, through
 Javy) and Python (ABI 2, through MicroPython) take their pinned build scripts from `npm/` and
 `wikipedia/`, renamed for the new folder. The templates live in [`templates/`](templates); the
 comments in each say where to go next, such as declaring `hosts` and returning URLs from `plan`.
@@ -277,6 +279,31 @@ comments in each say where to go next, such as declaring `hosts` and returning U
 Run `./build.sh`, then copy the folder into Volant's Extensions folder to try it. The new folder has
 no `listing.json`, so it stays out of the published catalog until you add one. `tools/new-extension.py
 --self-test`, which CI runs, starts one extension per language in a scratch copy and runs its tests.
+
+### Swift
+
+A Swift extension is built with [Embedded Swift](https://www.swift.org/documentation/articles/wasm-getting-started.html)
+into an ABI 1 module of about 120 KB that imports nothing. It needs a swift.org toolchain and the
+matching Swift SDK for WebAssembly; Xcode's Swift runs the tests but can't build the module:
+
+```sh
+swiftly install 6.4.4
+swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz \
+  --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
+```
+
+The folder's `build.sh` runs `swift test` on your machine, then builds `FOLDER.wasm` with the newest
+installed `_wasm-embedded` SDK (set `SWIFT_SDK` to choose one) and, on macOS, the swift.org toolchain
+that matches it. `Sources/Extension/FOLDER.swift` holds `respond(_:)`; `Sources/VolantKit/Kit.swift`
+reads the request's string fields and writes the reply, since Embedded Swift has no Foundation. Two
+things in the template are there for Volant's rules, so keep them: the linker reroutes wasi-libc's one
+WASI import, `random_get`, to fixed bytes inside the module, because ABI 1 accepts no WASI imports
+(each run gets a fresh instance, and the bytes only seed hashing), and constants live in library
+targets, never at the top level of `Sources/Module/main.swift`, whose top-level code Volant never runs.
+The module carries the Swift standard library and wasi-libc, so the folder includes
+[`SWIFT-LICENSE`](templates/swift/SWIFT-LICENSE) (Apache-2.0 with the Runtime Library Exception) and
+[`WASI-LIBC-LICENSE`](templates/swift/WASI-LIBC-LICENSE). CI starts one from the template in a
+`swift:6.4.4` container, tests it, builds the module and checks it with `tools/check-module.py`.
 
 ## Build
 

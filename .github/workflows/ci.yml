@@ -21,6 +21,19 @@ jobs:
         run: ./build.sh --check
       - name: Start an extension from each template and run its tests
         run: tools/new-extension.py --self-test
+  swift:
+    runs-on: ubuntu-latest
+    container: swift:6.4.4-noble
+    steps:
+      - name: Install git and Python
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git python3 ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the checksum-verified Swift 6.4.4 SDK for WebAssembly
+        run: swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
+      - name: Start a Swift extension from the template, test it, and build and check its module
+        run: tools/new-extension.py --self-test swift
   audit:
     runs-on: ubuntu-latest
     steps:

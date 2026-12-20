@@ -5,8 +5,9 @@
   version, so a `cargo update` or a new dependency fails until the notice is regenerated.
 - Every extension built with Javy (its build.sh pins JAVY_VERSION) carries the Javy, QuickJS-ng,
   rquickjs, Javy plugin crate and wasi-libc notices; every extension built with wasi-sdk and
-  MicroPython (its build.sh pins WASI_SDK_TAG) carries the MicroPython and wasi-libc notices.
-- tools/new-extension.py copies the same notices into a new TypeScript or Python extension.
+  MicroPython (its build.sh pins WASI_SDK_TAG) carries the MicroPython and wasi-libc notices; every
+  extension built with Embedded Swift (its build.sh sets SWIFT_SDK) carries the Swift and wasi-libc notices.
+- tools/new-extension.py copies the same notices into a new Swift, TypeScript or Python extension.
 
 docs/dependency-audit.md says how each notice was produced and how to regenerate it.
 
@@ -46,13 +47,14 @@ def rust_problems(root):
             if package.get("source", "").startswith("registry+") and (package["name"], package["version"]) not in listed]
 
 
-def folder_problems(root, typescript_licenses, python_licenses):
+def folder_problems(root, typescript_licenses, python_licenses, swift_licenses):
     """Lists extension folders missing a notice their toolchain requires."""
     problems = []
     for build in sorted(root.glob("*/build.sh")):
         script = build.read_text()
         required = (typescript_licenses if "JAVY_VERSION=" in script else ()) + \
-                   (python_licenses if "WASI_SDK_TAG=" in script else ())
+                   (python_licenses if "WASI_SDK_TAG=" in script else ()) + \
+                   (swift_licenses if "SWIFT_SDK=" in script else ())
         for name in required:
             if not (build.parent / name).is_file() or not (build.parent / name).read_text().strip():
                 problems.append(f"{build.parent.name}/{name} is missing or empty")
@@ -62,12 +64,15 @@ def folder_problems(root, typescript_licenses, python_licenses):
 def main(arguments):
     root = pathlib.Path(arguments[0]).resolve() if arguments else pathlib.Path(__file__).resolve().parent.parent
     new_extension = load_new_extension(root)
-    typescript, python = new_extension.TYPESCRIPT_LICENSES, new_extension.PYTHON_LICENSES
-    problems = rust_problems(root) + folder_problems(root, typescript, python)
+    typescript, python, swift = new_extension.TYPESCRIPT_LICENSES, new_extension.PYTHON_LICENSES, new_extension.SWIFT_LICENSES
+    problems = rust_problems(root) + folder_problems(root, typescript, python, swift)
     for files, licenses, language in ((new_extension.TYPESCRIPT_FILES, typescript, "TypeScript"),
-                                      (new_extension.PYTHON_FILES, python, "Python")):
+                                      (new_extension.PYTHON_FILES, python, "Python"),
+                                      (tuple(new_extension.SWIFT_FILES.values()), swift, "Swift")):
         problems += [f"tools/new-extension.py does not copy {name} into a new {language} extension"
                      for name in licenses if name not in files]
+    problems += [f"templates/swift/{name} is missing or empty" for name in swift
+                 if not (root / "templates/swift" / name).is_file() or not (root / "templates/swift" / name).read_text().strip()]
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:

@@ -2,14 +2,17 @@
 """Starts a new Volant list extension from a template, ready for ./build.sh.
 
 Each template is the same small extension, which shows the typed text with its character and word
-counts, plus a test. Rust builds for ABI 1 with the kit crate and joins the Cargo workspace.
+counts, plus a test. Rust builds for ABI 1 with the kit crate and joins the Cargo workspace. Swift
+builds for ABI 1 with Embedded Swift and a small Swift kit, from the files in templates/swift.
 TypeScript and Python build for ABI 2 and take their pinned toolchain scripts from the working npm and
 wikipedia extensions, renamed, so a new extension builds the same way they do. The new folder has no
 listing.json, so it stays out of the published catalog until one is added on purpose.
 
 Usage:
-  tools/new-extension.py rust|typescript|python FOLDER --name NAME [--id ID]
-  tools/new-extension.py --self-test    start one of each in a scratch copy of the repo and run its tests
+  tools/new-extension.py rust|swift|typescript|python FOLDER --name NAME [--id ID]
+  tools/new-extension.py --self-test [LANGUAGE ...]
+                         start one extension per language (Rust, TypeScript and Python by default) in a
+                         scratch copy of the repo and run its tests; swift also builds and checks its module
 """
 import argparse
 import json
@@ -22,15 +25,23 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "templates"
-LANGUAGES = ("rust", "typescript", "python")
+LANGUAGES = ("rust", "swift", "typescript", "python")
+DEFAULT_SELF_TEST = ("rust", "typescript", "python")
 FOLDER_PATTERN = re.compile(r"^[a-z][a-z0-9]{1,31}$")
 ID_PATTERN = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
 PLACEHOLDER_HASH = "0" * 64
 TYPESCRIPT_LICENSES = ("JAVY-LICENSE", "QUICKJS-LICENSE", "RQUICKJS-LICENSE", "JAVY-CRATES-LICENSES", "WASI-LIBC-LICENSE")
 PYTHON_LICENSES = ("MICROPYTHON-LICENSE", "WASI-LIBC-LICENSE")
+SWIFT_LICENSES = ("SWIFT-LICENSE", "WASI-LIBC-LICENSE")
 TYPESCRIPT_FILES = ("build.sh", "build.mjs", "package.json", "package-lock.json", "tsconfig.json",
                     "src/kit.ts", "src/main.ts") + TYPESCRIPT_LICENSES
 PYTHON_FILES = ("build.sh", ".gitignore", "runtime/main.c", "runtime/mpconfigport.h", "runtime/embed.mk") + PYTHON_LICENSES
+SWIFT_FILES = {
+    "Package.swift": "Package.swift", "Kit.swift": "Sources/VolantKit/Kit.swift",
+    "extension.swift": "Sources/Extension/__FOLDER__.swift", "module.swift": "Sources/Module/main.swift",
+    "extension.test.swift": "Tests/ExtensionTests/__FOLDER__Tests.swift", "build.sh": "build.sh",
+    "gitignore": ".gitignore", **{name: name for name in SWIFT_LICENSES},
+}
 
 
 def manifest(folder, name, extension_id, abi):
@@ -81,11 +92,15 @@ def create(root, language, folder, name, extension_id):
         sys.exit("ID must be a lowercase reverse-DNS name, such as com.example." + folder)
     if not 1 <= len(name) <= 128:
         sys.exit("NAME must be 1 to 128 characters.")
-    abi = 1 if language == "rust" else 2
+    abi = 1 if language in ("rust", "swift") else 2
     if language == "rust":
         write(target / "Cargo.toml", template("rust/Cargo.toml", folder, name))
         write(target / "src/lib.rs", template("rust/lib.rs", folder, name))
         add_to_workspace(root, folder)
+    elif language == "swift":
+        for source, destination in SWIFT_FILES.items():
+            write(target / destination.replace("__FOLDER__", folder), template("swift/" + source, folder, name))
+        (target / "build.sh").chmod(0o755)
     elif language == "typescript":
         copy_renamed(root, "npm", folder, TYPESCRIPT_FILES, [
             ("Tests the npm extension", f"Tests the {name} extension"), ("builds npm.wasm", f"builds {folder}.wasm"),
@@ -108,9 +123,12 @@ def run(command, cwd):
     subprocess.run(command, cwd=cwd, check=True)
 
 
-def self_test():
+def self_test(languages=DEFAULT_SELF_TEST):
     """Starts one extension per language in a scratch copy of the tracked files and runs its tests,
-    so a template or a renamed toolchain script that stops working fails CI."""
+    so a template or a renamed toolchain script that stops working fails CI. Swift is opt-in because
+    it needs a swift.org toolchain and the Swift SDK for WebAssembly; its test also builds the module
+    and checks it the way Volant will."""
+    samples = {"rust": "samplerust", "swift": "sampleswift", "typescript": "samplets", "python": "samplepy"}
     with tempfile.TemporaryDirectory() as scratch:
         copy = pathlib.Path(scratch) / "repo"
         tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True).stdout.split(b"\0")
@@ -118,16 +136,23 @@ def self_test():
             if (ROOT / relative).is_file():
                 (copy / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / relative, copy / relative)
-        for language, folder in (("rust", "samplerust"), ("typescript", "samplets"), ("python", "samplepy")):
+        for language in languages:
+            folder = samples[language]
             create(copy, language, folder, "Sample " + language.title(), "com.example." + folder)
             manifest_text = json.loads((copy / folder / "manifest.json").read_text())
             assert manifest_text["module"] == folder + ".wasm" and not (copy / folder / "listing.json").exists()
-        run(["rustup", "run", toolchain(copy), "cargo", "test", "--quiet", "-p", "volant-samplerust"], copy)
-        run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--silent"], copy / "samplets")
-        run(["npm", "test", "--silent"], copy / "samplets")
-        run([sys.executable, "tests/test_samplepy.py"], copy / "samplepy")
+        if "rust" in languages:
+            run(["rustup", "run", toolchain(copy), "cargo", "test", "--quiet", "-p", "volant-samplerust"], copy)
+        if "typescript" in languages:
+            run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--silent"], copy / "samplets")
+            run(["npm", "test", "--silent"], copy / "samplets")
+        if "python" in languages:
+            run([sys.executable, "tests/test_samplepy.py"], copy / "samplepy")
+        if "swift" in languages:
+            run(["./build.sh"], copy / "sampleswift")
+            run([sys.executable, "tools/check-module.py", "sampleswift/manifest.json"], copy)
         run([sys.executable, "tools/check-licenses.py"], copy)
-    print("new-extension: every template starts and passes its tests")
+    print(f"new-extension: the {', '.join(languages)} templates start and pass their tests")
 
 
 def toolchain(root):
@@ -135,8 +160,12 @@ def toolchain(root):
 
 
 def main():
-    if sys.argv[1:] == ["--self-test"]:
-        self_test()
+    if sys.argv[1:2] == ["--self-test"]:
+        languages = tuple(sys.argv[2:]) or DEFAULT_SELF_TEST
+        unknown = [language for language in languages if language not in LANGUAGES]
+        if unknown:
+            sys.exit(f"--self-test takes {', '.join(LANGUAGES)}, not {', '.join(unknown)}")
+        self_test(languages)
         return
     parser = argparse.ArgumentParser(description="Start a new Volant list extension from a template.")
     parser.add_argument("language", choices=LANGUAGES)

@@ -27,6 +27,7 @@ Each module is self-contained WebAssembly, so a dependency matters if its code i
 | Crate sources | cargo-deny 0.20.2, `check sources` | ok: crates.io only, no git dependencies |
 | npm advisories | npm 11.19.1 (Node 24.22.1), `npm audit` in `npm/` | found 0 vulnerabilities (28 locked dev packages, 26 of them optional esbuild platform binaries) |
 | npm advisories, new TypeScript extension | the same, in a folder made by `tools/new-extension.py typescript` | found 0 vulnerabilities (same lockfile, renamed) |
+| Swift template | none needed | no package dependencies: the module links only the Swift standard library and wasi-libc from the Swift SDK for WebAssembly, whose download CI checks by SHA-256; notices in `templates/swift/` |
 | Python | none needed | no package-manager dependencies: MicroPython and wasi-sdk are pinned downloads checked by SHA-256 in `wikipedia/build.sh` |
 
 The machine's existing cargo-audit 0.21.2 could not run: `error loading advisory database: ... RUSTSEC-2026-0073.md: ...
