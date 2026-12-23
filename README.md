@@ -33,6 +33,7 @@ Extensions for [Volant](https://usevolant.com), the macOS launcher. Each folder 
 | [Svgl](svgl) | Rust | `svgl <brand>` | `api.svgl.app`, `svgl.app`, `cdn.jsdelivr.net` | Brand logos from svgl and Simple Icons matching a name, with their SVGs ready to copy |
 | [Get Favicon](favicon) | Rust | `get favicon <domain>` | `t1.gstatic.com`, `icons.duckduckgo.com` | A site's icon as a PNG or ICO, ready to copy |
 | [Home Assistant](homeassistant) | Rust | `home assistant`, `home assistant <name or room>` | Your own Home Assistant address | Lights, switches, fans, covers and locks; toggles them, and pins devices to a widget |
+| [Year Progress](yearprogress) | Rust | `year progress`, `year progress <period or range>` | nothing (offline) | How much of the year, quarter, month, week and day has passed, and of date ranges you name, with boxes or bars and widgets of grids and rings |
 
 Return opens a story or package; Command-Return opens its discussion, homepage or repository in your browser.
 
@@ -140,6 +141,20 @@ widget. At home it can use a local address instead, such as `http://homeassistan
 Volant uses it only while your Mac is on one of those networks, and the https address everywhere else.
 Either address alone works; with only a local one, it works only at home. It needs Volant 0.4.16 or
 later.
+
+Year Progress shows how much of the year, quarter, month, week and today has passed, each as boxes
+(the year's and quarter's days by week, like a contribution graph, the month as a calendar, the week's
+days and today's hours) or, by preference, a bar, with a percentage and how many days are left. It
+offers two widgets: Year in Boxes, a grid for each period, and Year Progress, a ring for each. It asks once to know
+your time zone's offset from UTC (Volant 0.4.18 or later, which sends the offset and your Mac's first
+day of the week when an extension declares `local-time`), so periods start at your midnight rather than
+UTC's; it reads no website, so the offset goes nowhere. Its preferences pick the first day of the week,
+whole or one-decimal percentages, boxes or bars, and your own date ranges (ranges up to 371 days long
+are drawn as boxes too), such as `Launch 2027-01-06 to
+2027-03-28; Trip 2027-02-01 to 2027-02-10`. Type a period or a range's name to narrow the list.
+Percentages round down, so a period reads 100% only once it's over. It uses the kit's `ProgressItem`
+and `volant_progress_extension!`, which write a row's `progress` and `boxes`; they are separate from `Item` so
+supporting them changed no other extension's module.
 
 In Hacker News and Lobsters, a story's Actions (Command-K) can pin it, hide it, or hide every story
 from its domain; Show Hidden Stories brings them back, and stories you open show as read. Pinned

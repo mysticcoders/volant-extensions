@@ -1,0 +1,99 @@
+{
+  "abiVersion": 1,
+  "id": "community.volant.yearprogress",
+  "name": "Year Progress",
+  "version": "0.1.0",
+  "module": "yearprogress.wasm",
+  "capabilities": [],
+  "output": "items",
+  "permissions": [
+    "local-time"
+  ],
+  "mode": "list",
+  "placeholder": "Filter by year, quarter, month, week, today or a range",
+  "timeoutSeconds": 2,
+  "sha256": "5911e1e274e08981103f2d4c457f1bb52467ff7da7dd3297c68a9834bb6c90e7",
+  "icon": "icon.webp",
+  "iconSha256": "65bd22c0529450de580c81b4a92a77f1537a56dc3f3148ac68a7ba7e3c855c4e",
+  "preferences": [
+    {
+      "id": "weekStart",
+      "type": "dropdown",
+      "title": "Week Starts On",
+      "description": "The first day of This Week; System follows your Mac's calendar",
+      "default": "system",
+      "choices": [
+        {
+          "id": "system",
+          "title": "System"
+        },
+        {
+          "id": "sunday",
+          "title": "Sunday"
+        },
+        {
+          "id": "monday",
+          "title": "Monday"
+        }
+      ]
+    },
+    {
+      "id": "precision",
+      "type": "dropdown",
+      "title": "Percentages",
+      "default": "whole",
+      "choices": [
+        {
+          "id": "whole",
+          "title": "Whole numbers"
+        },
+        {
+          "id": "tenths",
+          "title": "One decimal place"
+        }
+      ]
+    },
+    {
+      "id": "rowStyle",
+      "type": "dropdown",
+      "title": "Rows Show",
+      "description": "Each period as boxes, one per day or hour, or as a bar",
+      "default": "boxes",
+      "choices": [
+        {
+          "id": "boxes",
+          "title": "Boxes"
+        },
+        {
+          "id": "bars",
+          "title": "Bars"
+        }
+      ]
+    },
+    {
+      "id": "ranges",
+      "type": "text",
+      "title": "Date Ranges",
+      "description": "Your own ranges, separated by semicolons: a name and two dates, such as Launch 2027-01-06 to 2027-03-28",
+      "placeholder": "Launch 2027-01-06 to 2027-03-28; Trip 2027-02-01 to 2027-02-10",
+      "maxLength": 1000
+    }
+  ],
+  "widgets": [
+    {
+      "name": "boxes",
+      "title": "Year in Boxes",
+      "intervalMinutes": 15,
+      "color": "teal",
+      "template": "boxes"
+    },
+    {
+      "name": "year",
+      "title": "Year Progress",
+      "intervalMinutes": 15,
+      "color": "teal",
+      "template": "stats"
+    }
+  ],
+  "minimumVolant": "0.4.18"
+}

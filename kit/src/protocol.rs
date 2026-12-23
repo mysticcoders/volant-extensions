@@ -425,15 +425,102 @@ impl Reply {
     }
 }
 
+/// A row that also says how far along something is, from 0 to 1, such as how much of the year has
+/// passed. Volant 0.4.18 and later draw it as a short bar before the row's badges, and a widget whose
+/// manifest entry says `"template": "stats"` as a ring; values outside 0 to 1 are clamped. It is its own
+/// type, written only through [`ProgressReply`], so supporting it changed no other extension's module.
+#[derive(Serialize)]
+pub struct ProgressItem {
+    #[serde(flatten)]
+    pub item: Item,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
+    /// The same progress as boxes, one per unit, drawn in place of the bar (Volant 0.4.18 and later).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boxes: Option<Boxes>,
+}
+
+impl ProgressItem {
+    #[inline]
+    pub fn new(item: Item, progress: Option<f64>) -> ProgressItem {
+        ProgressItem { item, progress, boxes: None }
+    }
+
+    /// Also draws the progress as boxes.
+    #[inline]
+    pub fn with_boxes(self, boxes: Boxes) -> ProgressItem {
+        ProgressItem { boxes: Some(boxes), ..self }
+    }
+}
+
+/// Progress as boxes, one per unit, such as the days of a year: boxes before `filled` are done, the one
+/// at `filled` is the current one. Lay them out in `columns` (left to right, then down, such as 7 for a
+/// month as a calendar) or `rows` (top to bottom, then across, such as 7 for a year by week), or leave
+/// both out for one line; `leading` empty places come first, such as the weekdays before the 1st. Volant
+/// draws at most 400 boxes and 60 to a line, and drops boxes it can't draw as declared.
+#[derive(Serialize)]
+pub struct Boxes {
+    pub total: u32,
+    pub filled: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leading: Option<u32>,
+}
+
+/// The reply of an extension whose rows carry progress: its rows and, optionally, a new storage
+/// object. Its methods are `#[inline]`, so they are compiled only into extensions that use them. Return it from a handler declared with [`crate::volant_progress_extension!`].
+#[derive(Serialize)]
+pub struct ProgressReply {
+    pub items: Vec<ProgressItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<serde_json::Value>,
+}
+
+impl ProgressReply {
+    #[inline]
+    pub fn items(items: Vec<ProgressItem>) -> ProgressReply {
+        ProgressReply { items, storage: None }
+    }
+
+    /// The JSON Volant reads.
+    #[inline]
+    pub fn encode(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
+/// The owner's offset from UTC in seconds at the request's `now`, and the calendar's first day of the
+/// week (1 is Sunday, 2 Monday, through 7), sent when the manifest declares the `local-time`
+/// permission (Volant 0.4.18 and later). Local wall time is `now + utc_offset`.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalTime {
+    pub utc_offset: i64,
+    pub first_weekday: u8,
+}
+
+impl Request {
+    /// The owner's UTC offset and first weekday, for a manifest that declares `local-time`. Read from
+    /// `raw_value()` rather than kept as a field, and `#[inline]`, so adding it changed no other
+    /// extension's module.
+    #[inline]
+    pub fn local_time(&self) -> Option<LocalTime> {
+        serde_json::from_value(self.raw_value().get("localTime")?.clone()).ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const VOLANT_NETWORK: &str = "../../volant/Core/Sources/VolantCore/Extensions/ExtensionNetwork.swift";
-    const REQUEST_FIELDS: [&str; 14] = ["phase", "query", "now", "responses", "storage", "action", "item", "state", "units",
-                                         "location", "filter", "preferences", "clipboard", "servers"];
-    const ITEM_FIELDS: [&str; 14] = ["title", "subtitle", "url", "secondaryURL", "secondaryTitle", "actions", "onOpen",
-                                      "primaryAction", "symbol", "badges", "copy", "image", "forecast", "tone"];
+    const REQUEST_FIELDS: [&str; 15] = ["phase", "query", "now", "responses", "storage", "action", "item", "state", "units",
+                                         "location", "filter", "preferences", "clipboard", "servers", "localTime"];
+    const ITEM_FIELDS: [&str; 16] = ["title", "subtitle", "url", "secondaryURL", "secondaryTitle", "actions", "onOpen",
+                                      "primaryAction", "symbol", "badges", "copy", "image", "forecast", "tone", "progress", "boxes"];
     const REPLY_FIELDS: [&str; 4] = ["items", "storage", "notice", "text"];
 
     /// Every row field set, so serializing it names each field the kit writes.
@@ -463,7 +550,8 @@ mod tests {
 
     #[test]
     fn the_kit_writes_every_row_field_volant_reads() {
-        let value = serde_json::to_value(full_item()).unwrap();
+        let boxes = Boxes { total: 7, filled: 2, columns: None, rows: None, leading: None };
+        let value = serde_json::to_value(ProgressItem::new(full_item(), Some(0.5)).with_boxes(boxes)).unwrap();
         let mut written: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
         let mut expected = ITEM_FIELDS.to_vec();
         written.sort_unstable();
@@ -483,6 +571,16 @@ mod tests {
         assert_eq!(request.item.unwrap().secondary_url.as_deref(), Some("v"));
         assert_eq!(request.preferences.number("limit", 0.0), 3.0);
         assert!(request.storage.is_some() && request.location.is_some() && request.action.is_some());
+    }
+
+    #[test]
+    fn progress_rows_keep_every_item_field_and_local_time_reads_from_the_raw_request() {
+        let reply = ProgressReply::items(vec![ProgressItem::new(Item::titled("2026"), Some(0.95)), ProgressItem::new(Item::titled("Q4"), None)]);
+        assert_eq!(reply.encode(), r#"{"items":[{"title":"2026","progress":0.95},{"title":"Q4"}]}"#);
+        let raw = r#"{"phase":"render","now":5,"localTime":{"utcOffset":-28800,"firstWeekday":2}}"#;
+        let request = Request { raw: raw.into(), ..serde_json::from_str(raw).unwrap() };
+        assert_eq!(request.local_time(), Some(LocalTime { utc_offset: -28800, first_weekday: 2 }));
+        assert_eq!(Request::default().local_time(), None);
     }
 
     /// Compares the kit's lists with Volant's own types when a Volant checkout sits beside this
