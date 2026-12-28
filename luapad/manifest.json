@@ -1,0 +1,19 @@
+{
+  "abiVersion": 2,
+  "id": "community.volant.lua",
+  "name": "Lua Scratchpad",
+  "version": "0.1.0",
+  "module": "luapad.wasm",
+  "capabilities": [],
+  "output": "items",
+  "mode": "list",
+  "placeholder": "Type some Lua, such as #words or 2^10",
+  "timeoutSeconds": 2,
+  "sha256": "ad7818f09eb77042945300ea66e89ba8b40bd33df09b6d3147734d37dddc211b",
+  "permissions": [
+    "clipboard",
+    "clipboard-write"
+  ],
+  "icon": "icon.webp",
+  "iconSha256": "5bf706d6215d04dbd3b2904e02b6c7d8b7325d3d511d6ced9ad448a889e8e024"
+}

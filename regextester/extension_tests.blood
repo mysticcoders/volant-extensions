@@ -1,0 +1,58 @@
+namespace regextester
+
+/// The rows for a typed pattern over copied text, through the same JSON Volant exchanges.
+fn tried(pattern: str, copied: str) -> Vec<Item> fails { std.json.Bad } {
+    let request = std.json.encode(Request { phase: "render", query: pattern.clone(), clipboard: .Some(copied.clone()) })
+    std.json.decode<ItemsReply>(handle(request))?.items
+}
+
+const MAIL: str = "ada@example.com\ngrace@navy.mil, zoë@example.org\n"
+
+test "each match is a row, after one that copies them all" {
+    let items = tried("[a-z]+@", MAIL)?
+    assert items.len() == 3 && items[0].title == "2 matches"
+    assert items[0].copy is .Some(all) && all.text == "ada@\ngrace@"
+    assert items[1].title == "ada@" && (items[1].subtitle ?? "") == "Line 1"
+    assert items[2].title == "grace@" && (items[2].subtitle ?? "") == "Line 2"
+}
+
+test "groups are shown by number and by name" {
+    let items = tried("(\\w+)@(?<host>\\w+)(x)?", "ada@navy")?
+    assert items.len() == 1
+    assert (items[0].subtitle ?? "") == "Line 1 · 1: ada · host: navy · 3: not matched"
+}
+
+test "lookaround and backreferences work" {
+    assert tried("(?<=@)\\w+(?=\\.org)", MAIL)?[0].title == "example"
+    assert tried("(\\w)\\1", "a bb c")?[0].title == "bb"
+}
+
+test "flags are read from /pattern/flags" {
+    assert tried("ADA", MAIL)?[0].title == NO_MATCHES
+    assert tried("/ADA/i", MAIL)?[0].title == "ada"
+    assert tried("^\\w+", MAIL)?[0].title == "2 matches"
+    assert tried("/^\\w+/", MAIL)?[0].title == "ada"
+    assert tried("/com.grace/s", MAIL)?.len() == 1
+    assert tried("/usr/bin", "in /usr/bin")?[0].title == "/usr/bin"
+}
+
+test "empty matches move on by a whole character" {
+    let items = tried("x*", "éa")?
+    assert items[0].title == "3 matches" && items[1].title == "(empty)"
+}
+
+test "problems are explained" {
+    assert tried("a", "")?[0].title == NO_TEXT
+    assert tried("", "a")?[0].title == PROMPT
+    let items = tried("(a", "a")?
+    assert items.len() == 1 && items[0].title == INVALID && (items[0].subtitle ?? "").contains("at character")
+}
+
+test "a pattern that backtracks without end is stopped" {
+    assert tried("(a|aa)+$", "a".repeat(60).concat("b"))?[0].title == TOO_SLOW
+}
+
+test "many matches stay within Volant's limits" {
+    let items = tried(".", "ab".repeat(20000))?
+    assert items.len() == MAXIMUM_ROWS && items[0].title == "At least 10000 matches"
+}

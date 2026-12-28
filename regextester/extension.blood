@@ -1,0 +1,104 @@
+// Regex Tester for Volant: finds a pattern in the text you copied and shows a row for each match, with
+// its line and groups. The engine is `regex`, written in Blood; this uses its Perl-compatible side, which
+// has lookaround and backreferences and limits its own backtracking.
+namespace regextester
+
+const PROMPT: str = "Type a regular expression to find in the text you copied"
+const PROMPT_DETAIL: str = "Such as \\d+ or (\\w+)@(\\w+), or /pattern/i for flags i, m, s and x"
+const NO_TEXT: str = "Copy some text, then type a regular expression"
+const NO_TEXT_DETAIL: str = "Reads up to 64 KB of text from your clipboard when it runs"
+const INVALID: str = "That pattern isn't complete or valid yet"
+const NO_MATCHES: str = "No matches"
+const TOO_SLOW: str = "That pattern takes too long on this text"
+const TOO_SLOW_DETAIL: str = "It retries too many combinations; avoid nesting repeats such as (a+)+"
+/// Counting stops here, so a pattern that matches everywhere still answers quickly.
+const MAXIMUM_MATCHES: u64 = 10000
+
+/// A pattern and its flags, as typed.
+struct Pattern { source: str, options: regex.PcreOptions }
+
+/// Finds the typed pattern in the copied text.
+pub fn respond(request: Request) -> Reply {
+    let text = request.clipboard.clone() ?? ""
+    if text.is_empty() { return explained(NO_TEXT, NO_TEXT_DETAIL) }
+    let typed = request.query.trim()
+    if typed.is_empty() { return explained(PROMPT, PROMPT_DETAIL) }
+    let pattern = parsed(typed)
+    let matcher = try { regex.compile_pcre_with(pattern.source, pattern.options)? } catch { why => { return explained(INVALID, "${why.why}, at character ${why.from + 1}") } }
+    try { found(matcher, text)? } catch { regex.MatchLimitExceeded {} => explained(TOO_SLOW, TOO_SLOW_DETAIL) }
+}
+
+/// Reads `/pattern/flags`, or takes the whole text as a pattern whose `^` and `$` match at each line.
+fn parsed(typed: str) -> Pattern {
+    let whole = Pattern { source: typed.clone(), options: regex.PcreOptions { multi_line: true } }
+    if !typed.starts_with("/") || typed.len() < 3 { return whole }
+    let close: u64 = 0
+    for i in 1..typed.len() { if typed.byte(i) == '/' { close = i } }
+    if close < 2 { return whole }
+    let options = regex.PcreOptions {}
+    let prefix = ""
+    for i in close + 1..typed.len() {
+        let flag = typed.byte(i)
+        if flag == 'i' { options.case_insensitive = true }
+        else if flag == 'm' { options.multi_line = true }
+        else if flag == 's' { options.dot_all = true }
+        else if flag == 'x' { prefix = "(?x)" }
+        else if flag != 'g' && flag != 'u' { return whole }
+    }
+    Pattern { source: "$prefix${typed[1..close]}", options }
+}
+
+/// A row for each match, after a first row that copies them all.
+fn found(matcher: regex.PcreMatcher, text: str) -> Reply fails { regex.MatchLimitExceeded } {
+    let names = matcher.capture_names()
+    let matches: Vec<str> = []
+    let details: Vec<str> = []
+    let at: u64 = 0
+    let line: u64 = 1
+    let counted: u64 = 0
+    while at <= text.len() && matches.len() < MAXIMUM_MATCHES {
+        let .Some(groups) = matcher.try_captures_at(text, at)? else { break }
+        let .Some(span) = groups[0] else { break }
+        while counted < span.lo {
+            if text.byte(counted) == '\n' { line += 1 }
+            counted += 1
+        }
+        matches.push(text[span.lo..span.hi].clone())
+        if details.len() < MAXIMUM_ROWS { details.push(described(groups, names, text, line)) }
+        at = if span.hi > span.lo { span.hi } else { next_character(text, span.hi) }
+    }
+    if matches.is_empty() { return explained(NO_MATCHES, "In ${text.len()} bytes of copied text") }
+    let items: Vec<Item> = []
+    let budget = COPY_BUDGET
+    let count = if matches.len() == MAXIMUM_MATCHES { "At least ${MAXIMUM_MATCHES} matches" } else if matches.len() == 1 { "1 match" } else { "${matches.len()} matches" }
+    if matches.len() > 1 {
+        let all = value_row(std.text.join(matches, "\n"), "Copies every match, one per line", mut budget)
+        all.title = count
+        items.push(all)
+    }
+    for i in 0..std.num.min(details.len(), MAXIMUM_ROWS - items.len()) {
+        items.push(value_row(matches[i], details[i], mut budget))
+    }
+    .Items(items)
+}
+
+/// Where a match is and what its groups hold, by name when they have one.
+fn described(groups: Vec<Option<regex.Span>>, names: [str], text: str, line: u64) -> str {
+    let parts: Vec<str> = ["Line $line"]
+    for i in 1..groups.len() {
+        let name = if i <= names.len && !names[i - 1].is_empty() { names[i - 1].clone() } else { "$i" }
+        parts.push(if groups[i] is .Some(span) { "$name: ${text[span.lo..span.hi]}" } else { "$name: not matched" })
+    }
+    shortened(std.text.join(parts, " · "))
+}
+
+/// The start of the character after the one at `at`.
+fn next_character(text: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+    next
+}
+
+fn explained(title: str, detail: str) -> Reply {
+    .Items([Item { title: title.clone(), subtitle: .Some(detail.clone()) }])
+}

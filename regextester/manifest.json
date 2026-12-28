@@ -1,0 +1,19 @@
+{
+  "abiVersion": 2,
+  "id": "community.volant.regex",
+  "name": "Regex Tester",
+  "version": "0.1.0",
+  "module": "regextester.wasm",
+  "capabilities": [],
+  "output": "items",
+  "mode": "list",
+  "placeholder": "Type a regular expression",
+  "timeoutSeconds": 2,
+  "sha256": "436aae3cfdb95c8b88e9e4b8e0b498845886496021293518810bb8dcf56cd1d3",
+  "permissions": [
+    "clipboard",
+    "clipboard-write"
+  ],
+  "icon": "icon.webp",
+  "iconSha256": "976b7df04fb352fd6fbbdec8584270e77ad8e327de8090e69845db41d95bec7f"
+}

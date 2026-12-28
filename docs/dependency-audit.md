@@ -15,6 +15,7 @@ Each module is self-contained WebAssembly, so a dependency matters if its code i
 | Rust (github, hackernews, homebrew, lobsters, todoist, weather) | `kit`, serde, serde_core, serde_json, itoa, memchr, zmij, Rust `core`/`alloc` | serde_derive, proc-macro2, quote, syn, unicode-ident (proc macros) |
 | `npm/npm.wasm` | the extension's own TypeScript, Javy 9.1.0's plugin: QuickJS-ng 0.15.0 via rquickjs 0.12.0, Rust crates from Javy's lockfile, Rust `std`, wasi-libc | esbuild 0.25.10, TypeScript 5.9.3 (dev dependencies, nothing bundled from npm) |
 | `wikipedia/wikipedia.wasm` | MicroPython 1.29.0 (`py/`, `extmod/modjson.c`, `shared/runtime`), wasi-libc and compiler-rt from wasi-sdk 34 | CPython for the tests (standard library only) |
+| `luapad/luapad.wasm`, `regextester/regextester.wasm` | `lua` or `regex` and the standard library from Blood 0.0.25, pinned with their hashes in `package.lock`; wasi-libc where the linker needs it | wasi-sdk 35, Node for the constructor check |
 | `jq/jq.wasm` | `bjq`, `regex` and the standard library from Blood 0.0.25 (commit `427981f4`), wasi-libc where the linker needs it | wasi-sdk 35 (clang, wasm-ld), Node for the module tests |
 
 ## Results
@@ -54,7 +55,7 @@ byte-identical.
 | `npm/JAVY-CRATES-LICENSES` | Rust crates in Javy's plugin | **Added.** `npm.wasm` is built with `dynamic=n`, so Javy's plugin is compiled in, and it carries anyhow, serde_json, simd-json, rquickjs-serde and others (their source paths are visible in the module). Generated with cargo-about from the plugin's locked graph for `wasm32-wasip1` |
 | `npm/WASI-LIBC-LICENSE`, `wikipedia/WASI-LIBC-LICENSE` | wasi-libc (MIT, plus musl MIT, cloudlibc BSD-2-Clause, musl-fts BSD-3-Clause) | **Added.** Both modules link wasi-libc statically, and the wasi-sdk archive ships no license files. Texts are from wasi-libc commit `2e6fb9d8`, the submodule pinned by wasi-sdk-34; dlmalloc is CC0 |
 | `wikipedia/MICROPYTHON-LICENSE` | MicroPython 1.29.0 (MIT) | Byte-identical to the release's `LICENSE`. Every compiled file is under MicroPython's own MIT terms; none of the differently licensed `lib/` or `drivers/` code is built |
-| `BLOOD-LICENSE`, `BLOOD-NOTICES.md`, `UNICODE-LICENSE` in `jq/` and `templates/blood/` | Blood 0.0.25 (MIT) and code it derives from others, such as FDLIBM and musl | Byte-identical to `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` in the release archive |
+| `BLOOD-LICENSE`, `BLOOD-NOTICES.md`, `UNICODE-LICENSE` in `jq/`, `luapad/`, `regextester/` and `templates/blood/` | Blood 0.0.25 (MIT) and code it derives from others, such as FDLIBM and musl | Byte-identical to `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` in the release archive |
 | `RUST-LICENSES` | Crates in the Rust modules | **Added.** The modules compile in serde, serde_json, itoa, memchr and zmij, whose MIT or Apache-2.0 terms ask for the license with copies. Generated with cargo-about; lists proc macros too |
 
 compiler-rt builtins, which wasi-sdk links into `wikipedia.wasm`, are Apache-2.0 WITH LLVM-exception,
