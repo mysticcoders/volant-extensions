@@ -1,0 +1,34 @@
+// __NAME__ for Volant, started from `tools/new-extension.py`. It shows the text you type with its
+// character and word counts, without reading any website.
+//
+// To read a website, list its host in manifest.json's `hosts`. Volant then runs the module twice: with
+// `request.phase == "plan"`, where you return `.Fetch` with the URLs to read, and with `"render"`, where
+// `request.responses` holds what they returned. The module never touches the network. Rows are `Item`s
+// with a title, an optional subtitle and an optional URL; see kit.blood.
+namespace __FOLDER__
+
+const PROMPT: str = "Type some text to count it."
+
+/// One row for the typed text with its counts, or a prompt when nothing is typed.
+pub fn respond(request: Request) -> Reply {
+    let text = request.query.trim()
+    if text.is_empty() { return message(PROMPT) }
+    let characters: u64 = 0
+    for _ in text.chars() { characters += 1 }
+    let items: Vec<Item> = []
+    items.push(Item { title: text.clone(), subtitle: .Some("$characters characters · ${word_count(text)} words") })
+    .Items(items)
+}
+
+/// Counts runs of characters that aren't spaces, tabs or line breaks.
+fn word_count(text: str) -> u64 {
+    let count: u64 = 0
+    let in_word = false
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        let space = byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r'
+        if !space && !in_word { count += 1 }
+        in_word = !space
+    }
+    count
+}

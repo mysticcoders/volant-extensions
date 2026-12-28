@@ -1,0 +1,8 @@
+/// __NAME__ for Volant. `caps` lets it read stdin and write stdout and nothing else.
+Package {
+    name: "__FOLDER__"
+    version: "0.1.0"
+    entry: "__FOLDER__.main"
+    toolchain: "0.0.25"
+    caps: [.Stdio]
+}

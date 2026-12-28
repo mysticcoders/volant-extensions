@@ -1,0 +1,15 @@
+#!/bin/bash
+# Tests the __NAME__ extension and builds __FOLDER__.wasm, a Volant ABI 2 module, with Blood, then pins
+# its SHA-256 in manifest.json. tools/blood/toolchain.sh downloads and checks the compiler on first use.
+# With --check it does nothing, so the module's hash and rules are left to the repository's build.sh and
+# no toolchain is needed.
+#
+# Usage: __FOLDER__/build.sh [--check]
+set -euo pipefail
+cd "$(dirname "$0")"
+[ "${1:-}" = --check ] && exit 0
+source ../tools/blood/toolchain.sh
+"$BLOOD" check
+"$BLOOD" test
+blood_module __FOLDER__.main __FOLDER__.wasm
+python3 ../tools/check-module.py --pin manifest.json

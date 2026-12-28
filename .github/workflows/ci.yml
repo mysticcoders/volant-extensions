@@ -34,6 +34,17 @@ jobs:
         run: swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
       - name: Start a Swift extension from the template, test it, and build and check its module
         run: tools/new-extension.py --self-test swift
+  blood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Start a Blood extension from the template, test it, and build and check its module
+        run: tools/new-extension.py --self-test blood
+      - name: Test and rebuild jq from source, and run the rebuilt module
+        run: jq/build.sh && tools/check-module.py jq/manifest.json
   audit:
     runs-on: ubuntu-latest
     steps:
