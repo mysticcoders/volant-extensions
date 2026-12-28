@@ -15,8 +15,8 @@ Each module is self-contained WebAssembly, so a dependency matters if its code i
 | Rust (github, hackernews, homebrew, lobsters, todoist, weather) | `kit`, serde, serde_core, serde_json, itoa, memchr, zmij, Rust `core`/`alloc` | serde_derive, proc-macro2, quote, syn, unicode-ident (proc macros) |
 | `npm/npm.wasm` | the extension's own TypeScript, Javy 9.1.0's plugin: QuickJS-ng 0.15.0 via rquickjs 0.12.0, Rust crates from Javy's lockfile, Rust `std`, wasi-libc | esbuild 0.25.10, TypeScript 5.9.3 (dev dependencies, nothing bundled from npm) |
 | `wikipedia/wikipedia.wasm` | MicroPython 1.29.0 (`py/`, `extmod/modjson.c`, `shared/runtime`), wasi-libc and compiler-rt from wasi-sdk 34 | CPython for the tests (standard library only) |
-| `luapad/luapad.wasm`, `regextester/regextester.wasm` | `lua` or `regex` and the standard library from Blood 0.0.25, pinned with their hashes in `package.lock`; wasi-libc where the linker needs it | wasi-sdk 35, Node for the constructor check |
-| `jq/jq.wasm` | `bjq`, `regex` and the standard library from Blood 0.0.25 (commit `427981f4`), wasi-libc where the linker needs it | wasi-sdk 35 (clang, wasm-ld), Node for the module tests |
+| `luapad/luapad.wasm`, `regextester/regextester.wasm` | `lua` or `regex` and the standard library from Blood 0.0.25, pinned with their hashes in `package.lock` | wasi-sdk 35 (its clang and wasm-ld only: every object linked comes from the Blood compiler, and no C library is linked), Node for the constructor check |
+| `jq/jq.wasm` | `bjq`, `regex` and the standard library from Blood 0.0.25 (commit `427981f4`) | wasi-sdk 35 (clang, wasm-ld), Node for the module tests |
 
 ## Results
 
