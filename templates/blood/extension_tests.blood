@@ -29,3 +29,11 @@ test "reads responses and ignores fields it doesn't know" {
     assert request.responses.len() == 1 && request.responses[0].body == "hi"
     assert std.json.encode(FetchReply { fetch: ["https://example.com"] }) == "{\"fetch\":[\"https://example.com\"]}"
 }
+
+test "a value row copies the whole value until the budget runs out" {
+    let budget: u64 = 1000
+    let row = value_row("é\n".repeat(300), "1 of 2", mut budget)
+    assert (row.copy is .Some(c) && c.text.len() == 900) && row.title.ends_with("…") && budget == 100
+    let next = value_row("x".repeat(200), "2 of 2", mut budget)
+    assert next.copy is .None && (next.subtitle ?? "") == "2 of 2, too long to copy"
+}

@@ -1,0 +1,138 @@
+// Lua Scratchpad for Volant: runs the Lua you type and shows what it returns and prints, a row for each.
+// Copied text is available as `text`, with `lines` and `words` as tables of its parts. The interpreter
+// is `lua`, a Lua 5.1 written in Blood, held to the limits below.
+namespace luapad
+
+/// What one run may use. Volant stops a module after its manifest's 2 seconds and gives it 16 MiB, so
+/// these end a runaway script first, with a message.
+const LIMITS: lua.Limits = lua.Limits { max_steps: 30_000_000, max_depth: 100, max_tables: 50_000, max_mem_bytes: 7_000_000 }
+
+const UNFINISHED: str = "That Lua isn't complete or valid yet"
+const STOPPED: str = "The script stopped with an error"
+const NOTHING: str = "The script ran and returned nothing"
+const NOTHING_DETAIL: str = "Return a value or use print to see something"
+
+/// Splits the copied text into the `lines` and `words` tables.
+const PRELUDE: str = "lines, words = {}, {} for line in (text .. '\\n'):gmatch('(.-)\\r?\\n') do lines[#lines + 1] = line end if lines[#lines] == '' then lines[#lines] = nil end for word in text:gmatch('%S+') do words[#words + 1] = word end"
+
+/// Rows for an empty field: code to try, each with what it does.
+const EXAMPLES: [(str, str); 5] = [
+    ("2^10 / 3", "Work something out"),
+    ("text:upper()", "Change the text you copied"),
+    ("#words", "Count its words; lines works the same way"),
+    ("text:gsub('%s+', ' ')", "Replace with a Lua pattern"),
+    ("for i, line in ipairs(lines) do print(i, line) end", "Print a row for each line"),
+]
+
+/// Runs the typed Lua, or shows examples when nothing is typed.
+pub fn respond(request: Request) -> Reply {
+    let code = request.query.trim()
+    if code.is_empty() { return examples() }
+    let compiled = try { compiled(code)? } catch { e => { return explained(UNFINISHED, e.message, []) } }
+    let vm = try { prepared(request)? } catch { e => { return explained(STOPPED, e.message, []) } }
+    let values = try { vm.run_all(compiled)? } catch { e => { return explained(STOPPED, e.message, vm.take_output()) } }
+    let shown = vm.take_output()
+    for i in 0..values.len() { append_value(values[i], values.len() == 1, mut shown) }
+    if shown.is_empty() { return .Items([Item { title: NOTHING, subtitle: .Some(NOTHING_DETAIL) }]) }
+    .Items(rows(shown))
+}
+
+fn examples() -> Reply {
+    let items: Vec<Item> = []
+    for (code, detail) in EXAMPLES { items.push(Item { title: code.clone(), subtitle: .Some(detail.clone()) }) }
+    .Items(items)
+}
+
+/// `code` as an expression when it is one, so `1 + 1` needs no `return`, or else as statements.
+fn compiled(code: str) -> lua.Chunk fails { lua.Error } {
+    try { lua.compile("return ${code}", LIMITS)? } catch { _ => lua.compile(code, LIMITS)? }
+}
+
+/// A fresh interpreter with the copied text and the time in it.
+fn prepared(request: Request) -> lua.Vm fails { lua.Error } {
+    let vm = lua.Vm.with_limits(LIMITS)?
+    vm.set_seed(request.now.to_u64())
+    vm.set_global("text", lua.Value.from_str(request.clipboard.clone() ?? ""))?
+    vm.set_global("now", lua.Value.from_i64(request.now))?
+    let _ = vm.eval(PRELUDE)?
+    vm
+}
+
+/// Adds the row text for a returned value. A table returned alone gives a row for each entry.
+fn append_value(value: lua.Value, alone: bool, mut shown: Vec<str>) {
+    if alone && value is .Table(entries) && !entries.is_empty() {
+        let list = is_list(entries)
+        for entry in entries {
+            shown.push(if list { plain(entry.value) } else { "${plain(entry.key)} = ${literal(entry.value)}" })
+        }
+        return
+    }
+    shown.push(plain(value))
+}
+
+/// Whether a table's keys are 1, 2, 3 and so on, in order.
+fn is_list(entries: Vec<lua.Entry>) -> bool {
+    for i in 0..entries.len() {
+        if (entries[i].key.as_i64() ?? 0) != (i + 1).to_i64() { return false }
+    }
+    true
+}
+
+/// A value as `print` shows it, except that a table shows its contents.
+fn plain(value: lua.Value) -> str {
+    match value {
+        .Str(bytes) => std.text.from_utf8_lossy(bytes.view_of())
+        _ => literal(value)
+    }
+}
+
+/// A value as Lua source.
+fn literal(value: lua.Value) -> str {
+    match value {
+        .Nil => "nil"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => number(n)
+        .Str(bytes) => std.json.encode(std.text.from_utf8_lossy(bytes.view_of()))
+        .Function => "function"
+        .Table(entries) => {
+            let list = is_list(entries)
+            let parts: Vec<str> = []
+            for entry in entries {
+                parts.push(if list { literal(entry.value) } else { "[${literal(entry.key)}] = ${literal(entry.value)}" })
+            }
+            "{${std.text.join(parts, ", ")}}"
+        }
+    }
+}
+
+/// A number the way Lua prints it: whole numbers without a point, others to 14 significant digits.
+fn number(n: f64) -> str {
+    if n == 0.0 { return if 1.0 / n < 0.0 { "-0" } else { "0" } }
+    let value = lua.Value.Num(n)
+    if value.as_i64() is .Some(whole) && whole > -100000000000000 && whole < 100000000000000 { return "$whole" }
+    let text: Option<lua.Value> = try { format_number(value)? }
+    if text is .Some(t) { t.to_str() ?? "$n" } else { "$n" }
+}
+
+fn format_number(value: lua.Value) -> lua.Value fails { lua.Error } {
+    let vm = lua.Vm.with_limits(LIMITS)?
+    vm.call("tostring", [value.clone()])?
+}
+
+/// A row for each text, at most as many as Volant lists.
+fn rows(shown: Vec<str>) -> Vec<Item> {
+    let items: Vec<Item> = []
+    let budget = COPY_BUDGET
+    for i in 0..std.num.min(shown.len(), MAXIMUM_ROWS) {
+        items.push(value_row(shown[i], "${i + 1} of ${shown.len()}", mut budget))
+    }
+    items
+}
+
+/// What was printed before a problem, then the problem.
+fn explained(title: str, why: str, shown: Vec<str>) -> Reply {
+    let items = rows(shown)
+    if items.len() == MAXIMUM_ROWS { let _ = try items.pop() }
+    items.push(Item { title: title.clone(), subtitle: .Some(shortened(why)) })
+    .Items(items)
+}

@@ -1,0 +1,6 @@
+{
+  "summary": "Try a regular expression on the text you copied and see each match and its groups as you type.",
+  "publisher": "Mystic Coders",
+  "license": "MIT",
+  "notes": "Perl-compatible patterns with lookaround, backreferences and named groups; the engine is written in Blood. Works offline and reads no websites. It reads the clipboard's text, up to 64 KB, only when you run it, and never stores it."
+}

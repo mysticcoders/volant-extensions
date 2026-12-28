@@ -1,0 +1,6 @@
+{
+  "summary": "Run Lua as you type it, on the text you copied: math, text changes and small scripts.",
+  "publisher": "Mystic Coders",
+  "license": "MIT",
+  "notes": "Lua 5.1, written in Blood. Works offline and reads no websites. It reads the clipboard's text, up to 64 KB, only when you run it, and never stores it. Scripts can't reach files, the network or other apps, and runaway ones are stopped."
+}

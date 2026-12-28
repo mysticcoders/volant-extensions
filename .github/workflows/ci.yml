@@ -43,8 +43,12 @@ jobs:
           node-version: 24
       - name: Start a Blood extension from the template, test it, and build and check its module
         run: tools/new-extension.py --self-test blood
-      - name: Test and rebuild jq from source, and run the rebuilt module
-        run: jq/build.sh && tools/check-module.py jq/manifest.json
+      - name: Test and rebuild the Blood extensions, which must give the committed modules
+        run: |
+          jq/build.sh
+          luapad/build.sh
+          regextester/build.sh
+          git diff --exit-code --stat
   audit:
     runs-on: ubuntu-latest
     steps:

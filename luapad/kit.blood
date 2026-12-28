@@ -1,0 +1,106 @@
+// A small kit for Volant list extensions in Blood (ABI 2): a WASI command that reads a JSON request on
+// stdin and writes a JSON reply on stdout. `main` hands each request to `respond` in extension.blood.
+//
+// Add a field to `Request` to read more of what Volant sends, or to `Item` for another part of a row;
+// Volant's network extensions docs list them all. Unknown fields are ignored.
+namespace luapad
+
+/// The most Volant sends in one request.
+const MAXIMUM_INPUT: u64 = 1048576
+/// Volant's limits: rows in a list, characters shown of a title, and bytes one row may copy.
+const MAXIMUM_ROWS: u64 = 100
+const MAXIMUM_TITLE: u64 = 300
+const MAXIMUM_COPY: u64 = 65536
+/// Bytes all rows may copy together, well inside Volant's 256 KB reply limit once escaped.
+const COPY_BUDGET: u64 = 90000
+const NOT_A_REQUEST: str = "Volant sent a request this extension does not understand"
+
+/// What Volant fetched for one planned URL.
+@derive(std.Json)
+pub struct Response { pub url: str = "", pub status: i64 = 0, pub body: str = "" }
+
+/// One request from Volant.
+@derive(std.Json)
+pub struct Request {
+    /// `plan` or `render`.
+    pub phase: str = "",
+    /// What the owner typed after the extension's keyword.
+    pub query: str = "",
+    /// Seconds since 1970; a module has no clock of its own.
+    pub now: i64 = 0,
+    /// The clipboard's text, for a manifest with the `clipboard` permission.
+    pub clipboard: Option<str> = .None,
+    /// The responses to the URLs `plan` returned, in order.
+    pub responses: Vec<Response> = [],
+}
+
+/// What a row's Copy puts on the clipboard, for a manifest with the `clipboard-write` permission.
+@derive(std.Json)
+pub struct RowCopy { pub text: str, pub title: str }
+
+/// One row in the launcher. Return opens `url`, or copies `copy`, or else the title.
+@derive(std.Json)
+pub struct Item {
+    pub title: str,
+    @std.Json(omit_empty: true) pub subtitle: Option<str> = .None,
+    @std.Json(omit_empty: true) pub url: Option<str> = .None,
+    @std.Json(omit_empty: true) pub copy: Option<RowCopy> = .None,
+}
+
+/// What an extension returns: rows to show, or URLs for Volant to fetch before it renders.
+pub enum Reply { Items(Vec<Item>), Fetch(Vec<str>) }
+
+@derive(std.Json)
+struct ItemsReply { items: Vec<Item> }
+
+@derive(std.Json)
+struct FetchReply { fetch: Vec<str> }
+
+/// A single row with only a title, such as a prompt.
+pub fn message(title: str) -> Reply {
+    let items: Vec<Item> = []
+    items.push(Item { title: title.clone() })
+    .Items(items)
+}
+
+/// A row that shows `text` on one line, cut where Volant would cut it, and copies all of it while it fits
+/// in `budget`, which starts at `COPY_BUDGET` for a list.
+pub fn value_row(text: str, detail: str, mut budget: u64) -> Item {
+    let size = text.len()
+    let fits = size > 0 && size <= MAXIMUM_COPY && size <= budget
+    if fits { budget -= size }
+    let title = shortened(text)
+    Item {
+        title: if title.is_empty() { "(empty)" } else { title },
+        subtitle: .Some(if fits || size == 0 { detail.clone() } else { "$detail, too long to copy" }),
+        copy: if fits { .Some(RowCopy { text: text.clone(), title: "Copy Value" }) } else { .None },
+    }
+}
+
+/// `text` on one line, ending in an ellipsis when it is longer than a title may be.
+fn shortened(text: str) -> str {
+    let line = text.replace("\r", "").replace("\n", " ").replace("\t", " ").trim().clone()
+    let count: u64 = 0
+    let at: u64 = 0
+    for i in 0..line.len() {
+        if !line.is_char_boundary(i) { continue }
+        if count == MAXIMUM_TITLE - 1 { at = i }
+        count += 1
+    }
+    if count <= MAXIMUM_TITLE { line } else { "${line[0..at]}…" }
+}
+
+/// Decodes the request, calls `respond`, and encodes its reply.
+pub fn handle(input: str) -> str {
+    let request: Option<Request> = try { std.json.decode<Request>(input)? }
+    let reply = if request is .Some(r) { respond(r) } else { message(NOT_A_REQUEST) }
+    match reply {
+        .Items(items) => std.json.encode(ItemsReply { items: items.clone() })
+        .Fetch(urls) => std.json.encode(FetchReply { fetch: urls.clone() })
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let input = std.sys.Stdio.read_all_bytes(MAXIMUM_INPUT)?.to_str()?
+    std.sys.Stdio.write_out(handle(input))?
+}

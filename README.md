@@ -24,6 +24,8 @@ Extensions for [Volant](https://usevolant.com), the macOS launcher. Each folder 
 | [Word Count](wordcount) | Rust | `word count`, `word count <text>` | nothing (offline) | Words, characters, sentences, paragraphs, lines, and reading and speaking times |
 | [Case Converter](case) | Rust | `case`, `case <text>` | nothing (offline) | The text in camelCase, PascalCase, snake_case, SCREAMING_SNAKE_CASE, kebab-case, Title Case, Sentence case, lower case, UPPER CASE and dot.case |
 | [jq](jq) | Blood | `jq`, `jq <filter>` | nothing (offline) | The JSON you copied, run through a jq filter as you type it |
+| [Lua Scratchpad](luapad) | Blood | `lua`, `lua <code>` | nothing (offline) | What the Lua you type returns and prints, with the text you copied to work on |
+| [Regex Tester](regextester) | Blood | `regex`, `regex <pattern>` | nothing (offline) | Each match of a pattern in the text you copied, with its line and groups |
 | [Encode/Decode](encode) | Rust | `encode`, `encode <text>` | nothing (offline) | Base64, Base64URL, URL and HTML encodings, and decodings when the text already is one |
 | [Hash](hash) | Rust | `hash`, `hash <text>` | nothing (offline) | SHA-256, SHA-1, MD5 and SHA-512 digests in lowercase hex |
 | [Characters](characters) | Rust | `characters`, `characters <name>` | nothing (offline) | Typographic and special characters by name: dashes, curly quotes, arrows, math, currency, legal marks, fractions and keyboard symbols |
@@ -87,6 +89,12 @@ per value as you type; Return copies a value whole, strings without their quotes
 lists the top-level values with their paths. It asks once to read your clipboard's text when you run it and
 to copy what you choose. It is written in Blood on `bjq`, the jq in Blood's own repository; see
 [`jq/README.md`](jq/README.md) for its limits.
+
+Lua Scratchpad runs Lua 5.1 as you type it: `lua 2^10 / 3`, or `lua text:upper()` on the text you copied, which
+is also there as `lines` and `words`. Regex Tester finds a pattern in the text you copied, such as
+`regex (\w+)@(\w+)`, and shows a row for each match; its first row copies them all. Both are written in Blood
+and ask once to read your clipboard's text when you run them and to copy what you choose. See
+[`luapad/README.md`](luapad/README.md) and [`regextester/README.md`](regextester/README.md) for their limits.
 
 Characters and SF Symbols also work offline. Characters finds a character by name, alias, HTML entity or
 code point, and lists the common ones with the field empty; Return copies it. Volant trims spaces from
@@ -329,7 +337,8 @@ the module the 16 MiB memory maximum Volant requires and a larger stack
 
 Blood is pre-alpha and changes often, so its version is pinned and upgraded on purpose. A module's
 sandbox doesn't depend on it: Volant's limits apply whatever language made the module. CI starts one
-from the template, tests, builds and checks it, and rebuilds [jq](jq) from source.
+from the template, tests, builds and checks it, and rebuilds the extensions written in Blood ([jq](jq),
+[Lua Scratchpad](luapad) and [Regex Tester](regextester)), which must give the committed modules byte for byte.
 
 ## Build
 
@@ -408,8 +417,8 @@ touch icons; npm, PyPI and Docker Hub use their logos from the npm, PyPI and Doc
 avatars; crates.io uses the Cargo logo from the crates.io repository; each is converted to a 128-pixel
 WebP. Apple HIG uses developer.apple.com's touch icon and Google Fonts the touch icon fonts.google.com
 links, each converted the same way. Svgl uses the app icon from svgl.app's web manifest.
-Meteo Weather, Service Status, Public Holidays, Characters, Fancy Text, SF Symbols, Get Favicon, Home Assistant and jq use original
-art (`jq/icon.svg`, `meteo/icon.svg`, `status/icon.svg`, `holidays/icon.svg`, `characters/icon.svg`,
+Meteo Weather, Service Status, Public Holidays, Characters, Fancy Text, SF Symbols, Get Favicon, Home Assistant, jq, Lua Scratchpad and Regex Tester use original
+art (`jq/icon.svg`, `luapad/icon.svg`, `regextester/icon.svg`, `meteo/icon.svg`, `status/icon.svg`, `holidays/icon.svg`, `characters/icon.svg`,
 `fancytext/icon.svg`, `sfsymbols/icon.svg`, `favicon/icon.svg`, `homeassistant/icon.svg`); SF Symbols does not use Apple's app icon,
 and Home Assistant does not use the Home Assistant logo. Hacker News and the Y Combinator logo are trademarks of Y Combinator; the
 Lobsters name and logo belong to Lobsters; Todoist is a trademark of Doist; GitHub and the Invertocat logo are trademarks of GitHub, Inc.; the
@@ -425,7 +434,7 @@ Interface Guidelines are trademarks of Apple Inc.; Google Fonts is a trademark o
 belongs to the Fontsource project; the svgl name and logo belong to the svgl project, and each logo in its
 library to its owner; Simple Icons' icons are CC0, and each brand mark remains its owner's trademark;
 DuckDuckGo is a trademark of Duck Duck Go, Inc.; Google is a trademark of Google LLC; Home Assistant is a
-trademark of the Open Home Foundation; jq belongs to the jq project and Blood to Anomaly. These extensions
+trademark of the Open Home Foundation; jq belongs to the jq project, Lua to PUC-Rio and Blood to Anomaly. These extensions
 are unofficial and not endorsed by any of them, and the MIT license below covers the code, not these marks.
 
 ## Dependency audit

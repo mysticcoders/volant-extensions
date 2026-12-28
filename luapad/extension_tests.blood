@@ -1,0 +1,67 @@
+namespace luapad
+
+/// The rows for typed Lua over copied text, through the same JSON Volant exchanges.
+fn ran(code: str, copied: str) -> Vec<Item> fails { std.json.Bad } {
+    let request = std.json.encode(Request { phase: "render", query: code.clone(), now: 1798000000, clipboard: .Some(copied.clone()) })
+    std.json.decode<ItemsReply>(handle(request))?.items
+}
+
+/// The rows' titles, joined.
+fn titles(code: str, copied: str) -> str fails { std.json.Bad } {
+    let out: Vec<str> = []
+    for item in ran(code, copied)? { out.push(item.title.clone()) }
+    std.text.join(out, " | ")
+}
+
+test "an expression needs no return" {
+    assert titles("2^10 / 3", "")? == "341.33333333333"
+    assert titles("1e15, 0.1, -3, 10/2", "")? == "1e+15 | 0.1 | -3 | 5"
+    assert titles("0, -0.0", "")? == "0 | -0"
+    assert titles("'a' .. 'b', nil, true", "")? == "ab | nil | true"
+}
+
+test "statements, functions and print work" {
+    assert titles("local function f(n) if n < 2 then return n end return f(n-1) + f(n-2) end return f(15)", "")? == "610"
+    assert titles("for i = 1, 3 do print(i, i * i) end return 'done'", "")?.ends_with("done")
+    assert ran("for i = 1, 3 do print(i) end", "")?.len() == 3
+}
+
+test "copied text is there as text, lines and words" {
+    assert titles("text:upper()", "héllo b")? == "HéLLO B"
+    assert titles("lines", "one\r\ntwo\n\nfour\n")? == "one | two | (empty) | four"
+    assert titles("#words, words[2]", "a bb  c\n")? == "3 | bb"
+    assert titles("#text, #lines", "")? == "0 | 0"
+}
+
+test "tables show their contents" {
+    assert titles("{10, 'x', {1, 'y'}}", "")? == "10 | x | {1, \"y\"}"
+    assert titles("{a = {b = 1}}", "")? == "a = {[\"b\"] = 1}"
+    assert titles("{}", "")? == "{}"
+}
+
+test "problems are explained after what was printed" {
+    assert ran("1 +", "")?[0].title == UNFINISHED
+    let items = ran("print('before') error('boom')", "")?
+    assert items.len() == 2 && items[0].title == "before" && items[1].title == STOPPED
+    assert (items[1].subtitle ?? "").contains("boom")
+    assert ran("local x = 1", "")?[0].title == NOTHING
+}
+
+test "runaway scripts stop" {
+    for code in ["while true do end", "local function f() return 1 + f() end return f()", "local t = {} while true do t[#t + 1] = {} end", "local s = 'x' while true do s = s .. s end"] {
+        let items = ran(code, "")?
+        assert items.len() == 1 && items[0].title == STOPPED
+    }
+}
+
+test "files, the system and other code can't be reached" {
+    assert titles("io, os, require, load, debug", "")? == "nil | nil | nil | nil | nil"
+}
+
+test "an empty field shows examples that run" {
+    assert ran("", "a b")?.len() == EXAMPLES.len()
+    for (code, _) in EXAMPLES {
+        let first = ran(code, "a b")?[0]
+        assert first.title != UNFINISHED && first.title != STOPPED
+    }
+}
