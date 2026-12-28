@@ -34,7 +34,7 @@ PLACEHOLDER_HASH = "0" * 64
 TYPESCRIPT_LICENSES = ("JAVY-LICENSE", "QUICKJS-LICENSE", "RQUICKJS-LICENSE", "JAVY-CRATES-LICENSES", "WASI-LIBC-LICENSE")
 PYTHON_LICENSES = ("MICROPYTHON-LICENSE", "WASI-LIBC-LICENSE")
 SWIFT_LICENSES = ("SWIFT-LICENSE", "WASI-LIBC-LICENSE")
-BLOOD_LICENSES = ("BLOOD-LICENSE", "BLOOD-NOTICES.md", "UNICODE-LICENSE", "WASI-LIBC-LICENSE")
+BLOOD_LICENSES = ("BLOOD-LICENSE", "BLOOD-NOTICES.md", "UNICODE-LICENSE")
 TYPESCRIPT_FILES = ("build.sh", "build.mjs", "package.json", "package-lock.json", "tsconfig.json",
                     "src/kit.ts", "src/main.ts") + TYPESCRIPT_LICENSES
 PYTHON_FILES = ("build.sh", ".gitignore", "runtime/main.c", "runtime/mpconfigport.h", "runtime/embed.mk") + PYTHON_LICENSES

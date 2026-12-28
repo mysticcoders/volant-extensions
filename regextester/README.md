@@ -32,5 +32,5 @@ README.
 ## License
 
 MIT. The module includes Blood's `regex` and standard library (MIT; see [`BLOOD-LICENSE`](BLOOD-LICENSE),
-[`BLOOD-NOTICES.md`](BLOOD-NOTICES.md) and [`UNICODE-LICENSE`](UNICODE-LICENSE)) and may include wasi-libc
-([`WASI-LIBC-LICENSE`](WASI-LIBC-LICENSE)). It is unofficial: not made or endorsed by Anomaly.
+[`BLOOD-NOTICES.md`](BLOOD-NOTICES.md) and [`UNICODE-LICENSE`](UNICODE-LICENSE)). It links no C library.
+It is unofficial: not made or endorsed by Anomaly.

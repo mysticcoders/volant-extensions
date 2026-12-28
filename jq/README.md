@@ -45,5 +45,4 @@ jq 1.8.2 except `env`, which is empty here on purpose.
 
 The extension is MIT. The module includes `bjq` and Blood's standard library (MIT, see
 [`BLOOD-LICENSE`](BLOOD-LICENSE), with third-party notices in [`BLOOD-NOTICES.md`](BLOOD-NOTICES.md) and
-[`UNICODE-LICENSE`](UNICODE-LICENSE)) and may include wasi-libc from wasi-sdk
-([`WASI-LIBC-LICENSE`](WASI-LIBC-LICENSE)). It is unofficial: not made or endorsed by the jq project or Anomaly.
+[`UNICODE-LICENSE`](UNICODE-LICENSE)). It links no C library. It is unofficial: not made or endorsed by the jq project or Anomaly.
