@@ -1,0 +1,66 @@
+// A small kit for Volant list extensions in Blood (ABI 2): a WASI command that reads a JSON request on
+// stdin and writes a JSON reply on stdout. `main` hands each request to `respond` in extension.blood.
+//
+// Add a field to `Request` to read more of what Volant sends, or to `Item` for another part of a row;
+// Volant's network extensions docs list them all. Unknown fields are ignored.
+namespace __FOLDER__
+
+/// The most Volant sends in one request.
+const MAXIMUM_INPUT: u64 = 1048576
+const NOT_A_REQUEST: str = "Volant sent a request this extension does not understand"
+
+/// What Volant fetched for one planned URL.
+@derive(std.Json)
+pub struct Response { pub url: str = "", pub status: i64 = 0, pub body: str = "" }
+
+/// One request from Volant.
+@derive(std.Json)
+pub struct Request {
+    /// `plan` or `render`.
+    pub phase: str = "",
+    /// What the owner typed after the extension's keyword.
+    pub query: str = "",
+    /// Seconds since 1970; a module has no clock of its own.
+    pub now: i64 = 0,
+    /// The responses to the URLs `plan` returned, in order.
+    pub responses: Vec<Response> = [],
+}
+
+/// One row in the launcher. Return opens `url`, or copies the title when there is none.
+@derive(std.Json)
+pub struct Item {
+    pub title: str,
+    @std.Json(omit_empty: true) pub subtitle: Option<str> = .None,
+    @std.Json(omit_empty: true) pub url: Option<str> = .None,
+}
+
+/// What an extension returns: rows to show, or URLs for Volant to fetch before it renders.
+pub enum Reply { Items(Vec<Item>), Fetch(Vec<str>) }
+
+@derive(std.Json)
+struct ItemsReply { items: Vec<Item> }
+
+@derive(std.Json)
+struct FetchReply { fetch: Vec<str> }
+
+/// A single row with only a title, such as a prompt.
+pub fn message(title: str) -> Reply {
+    let items: Vec<Item> = []
+    items.push(Item { title: title.clone() })
+    .Items(items)
+}
+
+/// Decodes the request, calls `respond`, and encodes its reply.
+pub fn handle(input: str) -> str {
+    let request: Option<Request> = try { std.json.decode<Request>(input)? }
+    let reply = if request is .Some(r) { respond(r) } else { message(NOT_A_REQUEST) }
+    match reply {
+        .Items(items) => std.json.encode(ItemsReply { items: items.clone() })
+        .Fetch(urls) => std.json.encode(FetchReply { fetch: urls.clone() })
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let input = std.sys.Stdio.read_all_bytes(MAXIMUM_INPUT)?.to_str()?
+    std.sys.Stdio.write_out(handle(input))?
+}

@@ -1,0 +1,31 @@
+namespace __FOLDER__
+
+/// The rows for typed text, through the same JSON Volant exchanges.
+fn rows(query: str) -> Vec<Item> fails { std.json.Bad } {
+    let request = std.json.encode(Request { phase: "render", query: query.clone() })
+    std.json.decode<ItemsReply>(handle(request))?.items
+}
+
+test "counts the typed text" {
+    let items = rows(" hello wide world ")?
+    assert items[0].title == "hello wide world"
+    assert (items[0].subtitle ?? "") == "16 characters · 3 words"
+}
+
+test "asks for text when nothing is typed" {
+    assert rows("")?[0].title == PROMPT
+}
+
+test "keeps quotes and accents" {
+    assert rows("naïve \"café\"")?[0].title == "naïve \"café\""
+}
+
+test "explains a request it can't read" {
+    assert handle("nope").contains(NOT_A_REQUEST)
+}
+
+test "reads responses and ignores fields it doesn't know" {
+    let request = std.json.decode<Request>("{\"phase\":\"render\",\"units\":\"us\",\"responses\":[{\"url\":\"https://example.com\",\"status\":200,\"body\":\"hi\"}]}")?
+    assert request.responses.len() == 1 && request.responses[0].body == "hi"
+    assert std.json.encode(FetchReply { fetch: ["https://example.com"] }) == "{\"fetch\":[\"https://example.com\"]}"
+}

@@ -1,0 +1,7 @@
+namespace jq
+
+/// Reads Volant's request on stdin and writes the reply on stdout (Volant ABI 2).
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let input = std.sys.Stdio.read_all_bytes(MAXIMUM_INPUT)?.to_str()?
+    std.sys.Stdio.write_out(respond(input))?
+}

@@ -1,0 +1,19 @@
+{
+  "abiVersion": 2,
+  "id": "community.volant.jq",
+  "name": "jq",
+  "version": "0.1.0",
+  "module": "jq.wasm",
+  "capabilities": [],
+  "output": "items",
+  "permissions": [
+    "clipboard",
+    "clipboard-write"
+  ],
+  "mode": "list",
+  "placeholder": "Type a jq filter for the JSON you copied",
+  "timeoutSeconds": 2,
+  "sha256": "acb31c77db150084e35ce18ba8e9898653d152dbe4c49c47ccd0b5f0c4747811",
+  "icon": "icon.webp",
+  "iconSha256": "6b23d966c2dd9fe7d87567884e69be641551836b55208d1604e940e939e3e3d6"
+}

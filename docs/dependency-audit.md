@@ -15,6 +15,7 @@ Each module is self-contained WebAssembly, so a dependency matters if its code i
 | Rust (github, hackernews, homebrew, lobsters, todoist, weather) | `kit`, serde, serde_core, serde_json, itoa, memchr, zmij, Rust `core`/`alloc` | serde_derive, proc-macro2, quote, syn, unicode-ident (proc macros) |
 | `npm/npm.wasm` | the extension's own TypeScript, Javy 9.1.0's plugin: QuickJS-ng 0.15.0 via rquickjs 0.12.0, Rust crates from Javy's lockfile, Rust `std`, wasi-libc | esbuild 0.25.10, TypeScript 5.9.3 (dev dependencies, nothing bundled from npm) |
 | `wikipedia/wikipedia.wasm` | MicroPython 1.29.0 (`py/`, `extmod/modjson.c`, `shared/runtime`), wasi-libc and compiler-rt from wasi-sdk 34 | CPython for the tests (standard library only) |
+| `jq/jq.wasm` | `bjq`, `regex` and the standard library from Blood 0.0.25 (commit `427981f4`), wasi-libc where the linker needs it | wasi-sdk 35 (clang, wasm-ld), Node for the module tests |
 
 ## Results
 
@@ -28,6 +29,7 @@ Each module is self-contained WebAssembly, so a dependency matters if its code i
 | npm advisories | npm 11.19.1 (Node 24.22.1), `npm audit` in `npm/` | found 0 vulnerabilities (28 locked dev packages, 26 of them optional esbuild platform binaries) |
 | npm advisories, new TypeScript extension | the same, in a folder made by `tools/new-extension.py typescript` | found 0 vulnerabilities (same lockfile, renamed) |
 | Swift template | none needed | no package dependencies: the module links only the Swift standard library and wasi-libc from the Swift SDK for WebAssembly, whose download CI checks by SHA-256; notices in `templates/swift/` |
+| Blood | none needed | no package-manager dependencies: the compiler and wasi-sdk are pinned downloads checked by SHA-256 in `tools/blood/toolchain.sh`, and `jq/build.sh` pins Blood's source by Git commit. Blood is pre-alpha and its maintainers say its ownership checker has gaps; the module still runs under Volant's sandbox and limits |
 | Python | none needed | no package-manager dependencies: MicroPython and wasi-sdk are pinned downloads checked by SHA-256 in `wikipedia/build.sh` |
 
 The machine's existing cargo-audit 0.21.2 could not run: `error loading advisory database: ... RUSTSEC-2026-0073.md: ...
@@ -52,6 +54,7 @@ byte-identical.
 | `npm/JAVY-CRATES-LICENSES` | Rust crates in Javy's plugin | **Added.** `npm.wasm` is built with `dynamic=n`, so Javy's plugin is compiled in, and it carries anyhow, serde_json, simd-json, rquickjs-serde and others (their source paths are visible in the module). Generated with cargo-about from the plugin's locked graph for `wasm32-wasip1` |
 | `npm/WASI-LIBC-LICENSE`, `wikipedia/WASI-LIBC-LICENSE` | wasi-libc (MIT, plus musl MIT, cloudlibc BSD-2-Clause, musl-fts BSD-3-Clause) | **Added.** Both modules link wasi-libc statically, and the wasi-sdk archive ships no license files. Texts are from wasi-libc commit `2e6fb9d8`, the submodule pinned by wasi-sdk-34; dlmalloc is CC0 |
 | `wikipedia/MICROPYTHON-LICENSE` | MicroPython 1.29.0 (MIT) | Byte-identical to the release's `LICENSE`. Every compiled file is under MicroPython's own MIT terms; none of the differently licensed `lib/` or `drivers/` code is built |
+| `BLOOD-LICENSE`, `BLOOD-NOTICES.md`, `UNICODE-LICENSE` in `jq/` and `templates/blood/` | Blood 0.0.25 (MIT) and code it derives from others, such as FDLIBM and musl | Byte-identical to `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` in the release archive |
 | `RUST-LICENSES` | Crates in the Rust modules | **Added.** The modules compile in serde, serde_json, itoa, memchr and zmij, whose MIT or Apache-2.0 terms ask for the license with copies. Generated with cargo-about; lists proc macros too |
 
 compiler-rt builtins, which wasi-sdk links into `wikipedia.wasm`, are Apache-2.0 WITH LLVM-exception,

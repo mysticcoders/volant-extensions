@@ -1,0 +1,54 @@
+namespace bjq;
+
+/// The host jq sees inside Volant: no environment, module files or further input, and a stopped UTC clock.
+priv layer VolantHost: QueryHost {
+    fn refill(_source: Input, mut _fd: Option<i32>, mut _data: std.bytes.Bytes) -> bool fails { Fault } { true }
+    fn release(mut _fd: Option<i32>) {}
+    fn diagnostic(mut _tape: Vec<str>, _text: str) {}
+    fn now_ns() -> i64 { 0 }
+    fn zone_offset(_seconds: i64) -> Option<i64> { .Some(0) }
+    fn zone_name(_offset: i64) -> str { "UTC" }
+    fn no_color() -> bool { true }
+    fn environment() -> Value { ObjAccum.new().into_value() }
+    fn program_name() -> str { "jq" }
+    fn origin() -> str { "." }
+    fn directory() -> str { "." }
+    fn home() -> str { "." }
+    fn module_file(_path: std.path.OsPath) -> Option<ModuleFile> { .None }
+}
+
+/// The deepest document read.
+priv const VOLANT_DEPTH: u64 = 1000
+
+/// How deep calls may nest; a filter argument counts as a call of its own. bjq derives its limit from a
+/// native stack of 8 MiB or more. Volant's helper runs a module on a thread with far less, where simple
+/// functions were measured to reach 60 to 73, so this is set by hand (see README.md).
+priv const VOLANT_CALLS: u64 = 60
+
+/// `filter`, compiled with the module's own recursion limit.
+priv fn volant_compiled(filter: str) -> Ast fails { Fault } {
+    let vars: Vec<Var> = []
+    let ast = parse_query_for_stack(filter.clone(), move vars, DEFAULT_STACK_BYTES)?
+    ast.max_depth = VOLANT_CALLS
+    ast
+}
+
+/// Why jq can't compile `filter`, or `.None` when it can.
+pub fn volant_refusal(filter: str) -> Option<str> {
+    try { let _ = volant_compiled(filter)?; Option<str>.None } catch { f => .Some(f.msg.clone()) }
+}
+
+/// Every value `filter` returns for the JSON in `document`, each as compact JSON.
+pub fn volant_values(filter: str, document: str) -> Vec<str> fails { Fault } {
+    let ast = volant_compiled(filter)?
+    let root = ast.root
+    let input = decode_document(document, VOLANT_DEPTH)?
+    let results = provide { VolantHost } { eval(mut ast, root, move input)? }
+    let values: Vec<str> = []
+    for i in 0..results.len() {
+        let out = std.bytes.Bytes.new()
+        render(results.get(i), Format { compact: true, sorted: false }, 0, mut out)
+        values.push(out.to_str() ?? "")
+    }
+    values
+}

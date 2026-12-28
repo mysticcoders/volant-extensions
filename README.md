@@ -23,6 +23,7 @@ Extensions for [Volant](https://usevolant.com), the macOS launcher. Each folder 
 | [MDN](mdn) | Rust | `mdn <search>` | `developer.mozilla.org` | MDN Web Docs pages matching a topic |
 | [Word Count](wordcount) | Rust | `word count`, `word count <text>` | nothing (offline) | Words, characters, sentences, paragraphs, lines, and reading and speaking times |
 | [Case Converter](case) | Rust | `case`, `case <text>` | nothing (offline) | The text in camelCase, PascalCase, snake_case, SCREAMING_SNAKE_CASE, kebab-case, Title Case, Sentence case, lower case, UPPER CASE and dot.case |
+| [jq](jq) | Blood | `jq`, `jq <filter>` | nothing (offline) | The JSON you copied, run through a jq filter as you type it |
 | [Encode/Decode](encode) | Rust | `encode`, `encode <text>` | nothing (offline) | Base64, Base64URL, URL and HTML encodings, and decodings when the text already is one |
 | [Hash](hash) | Rust | `hash`, `hash <text>` | nothing (offline) | SHA-256, SHA-1, MD5 and SHA-512 digests in lowercase hex |
 | [Characters](characters) | Rust | `characters`, `characters <name>` | nothing (offline) | Typographic and special characters by name: dashes, curly quotes, arrows, math, currency, legal marks, fractions and keyboard symbols |
@@ -80,6 +81,12 @@ and the extensions never store it. Return on a row copies its result. Volant cop
 characters from a row, so a longer result shows its length instead of a cut-off copy. Fancy Text works
 the same way, showing the text in sixteen Unicode styles from the Mathematical Alphanumeric Symbols and
 other blocks, with the letters Unicode keeps elsewhere (script B is ℬ, italic h is ℎ) in place.
+
+jq runs [jq](https://jqlang.org) filters on the JSON you copied, such as `jq .items[].name`, and shows a row
+per value as you type; Return copies a value whole, strings without their quotes. With the field empty it
+lists the top-level values with their paths. It asks once to read your clipboard's text when you run it and
+to copy what you choose. It is written in Blood on `bjq`, the jq in Blood's own repository; see
+[`jq/README.md`](jq/README.md) for its limits.
 
 Characters and SF Symbols also work offline. Characters finds a character by name, alias, HTML entity or
 code point, and lists the common ones with the field empty; Return copies it. Volant trims spaces from
@@ -264,6 +271,7 @@ an enabled extension off on update. The full rules are in Volant's
 ```sh
 tools/new-extension.py rust wordcount --name "Word Count" --id com.example.wordcount
 tools/new-extension.py swift wordcount --name "Word Count"
+tools/new-extension.py blood wordcount --name "Word Count"
 tools/new-extension.py typescript wordcount --name "Word Count"
 tools/new-extension.py python wordcount --name "Word Count"
 ```
@@ -271,7 +279,8 @@ tools/new-extension.py python wordcount --name "Word Count"
 Each creates a folder holding the same small list extension, which shows the typed text with its
 character and word counts, plus a test and a manifest that `./build.sh` completes with the module's
 hash. Rust uses the `kit` crate (ABI 1) and joins the Cargo workspace. Swift (ABI 1, through
-Embedded Swift) is a Swift package with its own small kit; see [Swift](#swift) below. TypeScript (ABI 2, through
+Embedded Swift) is a Swift package with its own small kit; see [Swift](#swift) below. Blood (ABI 2)
+is a Blood package with its own small kit; see [Blood](#blood). TypeScript (ABI 2, through
 Javy) and Python (ABI 2, through MicroPython) take their pinned build scripts from `npm/` and
 `wikipedia/`, renamed for the new folder. The templates live in [`templates/`](templates); the
 comments in each say where to go next, such as declaring `hosts` and returning URLs from `plan`.
@@ -304,6 +313,23 @@ The module carries the Swift standard library and wasi-libc, so the folder inclu
 [`SWIFT-LICENSE`](templates/swift/SWIFT-LICENSE) (Apache-2.0 with the Runtime Library Exception) and
 [`WASI-LIBC-LICENSE`](templates/swift/WASI-LIBC-LICENSE). CI starts one from the template in a
 `swift:6.4.4` container, tests it, builds the module and checks it with `tools/check-module.py`.
+
+### Blood
+
+A [Blood](https://github.com/anomalyco/blood) extension is a WASI command of about 70 KB. There is nothing to
+install: the folder's `build.sh` sources [`tools/blood/toolchain.sh`](tools/blood/toolchain.sh), which downloads
+the Blood compiler and wasi-sdk into `.toolchain/` on first use (about 450 MB) and checks both by SHA-256. It
+needs an Apple silicon Mac or Linux, and Node. After that, testing and building takes a few seconds.
+
+`extension.blood` holds `respond`, with its tests in `extension_tests.blood`; `kit.blood` has the typed
+request, rows and reply. `package.blood` allows only stdin and stdout, so the compiler refuses code, and
+packages you add with `blood pkg add`, that reach for files, the network or the environment. The build gives
+the module the 16 MiB memory maximum Volant requires and a larger stack
+([`tools/blood/wasm-ld.sh`](tools/blood/wasm-ld.sh)), and refuses static constructors, which Volant never runs.
+
+Blood is pre-alpha and changes often, so its version is pinned and upgraded on purpose. A module's
+sandbox doesn't depend on it: Volant's limits apply whatever language made the module. CI starts one
+from the template, tests, builds and checks it, and rebuilds [jq](jq) from source.
 
 ## Build
 
@@ -382,8 +408,8 @@ touch icons; npm, PyPI and Docker Hub use their logos from the npm, PyPI and Doc
 avatars; crates.io uses the Cargo logo from the crates.io repository; each is converted to a 128-pixel
 WebP. Apple HIG uses developer.apple.com's touch icon and Google Fonts the touch icon fonts.google.com
 links, each converted the same way. Svgl uses the app icon from svgl.app's web manifest.
-Meteo Weather, Service Status, Public Holidays, Characters, Fancy Text, SF Symbols, Get Favicon and Home Assistant use original
-art (`meteo/icon.svg`, `status/icon.svg`, `holidays/icon.svg`, `characters/icon.svg`,
+Meteo Weather, Service Status, Public Holidays, Characters, Fancy Text, SF Symbols, Get Favicon, Home Assistant and jq use original
+art (`jq/icon.svg`, `meteo/icon.svg`, `status/icon.svg`, `holidays/icon.svg`, `characters/icon.svg`,
 `fancytext/icon.svg`, `sfsymbols/icon.svg`, `favicon/icon.svg`, `homeassistant/icon.svg`); SF Symbols does not use Apple's app icon,
 and Home Assistant does not use the Home Assistant logo. Hacker News and the Y Combinator logo are trademarks of Y Combinator; the
 Lobsters name and logo belong to Lobsters; Todoist is a trademark of Doist; GitHub and the Invertocat logo are trademarks of GitHub, Inc.; the
@@ -399,7 +425,7 @@ Interface Guidelines are trademarks of Apple Inc.; Google Fonts is a trademark o
 belongs to the Fontsource project; the svgl name and logo belong to the svgl project, and each logo in its
 library to its owner; Simple Icons' icons are CC0, and each brand mark remains its owner's trademark;
 DuckDuckGo is a trademark of Duck Duck Go, Inc.; Google is a trademark of Google LLC; Home Assistant is a
-trademark of the Open Home Foundation. These extensions
+trademark of the Open Home Foundation; jq belongs to the jq project and Blood to Anomaly. These extensions
 are unofficial and not endorsed by any of them, and the MIT license below covers the code, not these marks.
 
 ## Dependency audit
@@ -412,5 +438,5 @@ each notice covers and how to regenerate them.
 ## License
 
 MIT. See [LICENSE](LICENSE). The Rust modules compile in crates listed with their licenses in
-[`RUST-LICENSES`](RUST-LICENSES); the TypeScript and Python extensions carry their runtimes' notices in their
+[`RUST-LICENSES`](RUST-LICENSES); the TypeScript, Python and Blood extensions carry their runtimes' notices in their
 folders.

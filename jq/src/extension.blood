@@ -1,0 +1,169 @@
+namespace jq
+
+/// The most Volant sends in one request.
+pub const MAXIMUM_INPUT: u64 = 1048576
+/// Volant lists at most 100 rows; one more value than that tells us there are more.
+const MAXIMUM_ROWS: u64 = 100
+/// Volant shows at most 300 characters of a title.
+const MAXIMUM_TITLE: u64 = 300
+/// Volant's limit for one row's copied text.
+const MAXIMUM_COPY: u64 = 65536
+/// Copied text all rows may carry together, well inside Volant's 256 KB reply limit once escaped.
+const COPY_BUDGET: u64 = 90000
+/// How `limited` marks a value and an error message in the values it returns.
+const VALUE_MARK: str = "{\"v\":"
+const ERROR_MARK: str = "{\"e\":"
+
+const NO_JSON: str = "Copy some JSON, then type a jq filter"
+const NO_JSON_DETAIL: str = "Reads up to 64 KB of text from your clipboard when it runs"
+const NOT_JSON: str = "The clipboard's text isn't valid JSON"
+const BAD_FILTER: str = "That filter isn't complete or valid yet"
+const FILTER_FAILED: str = "The filter stopped with an error"
+const NO_VALUES: str = "The filter returned nothing"
+const BAD_REQUEST: str = "Volant sent a request this extension does not understand"
+
+/// The parts of Volant's request this extension reads.
+@derive(std.Json)
+struct Request { query: str = "", clipboard: Option<str> = .None }
+
+/// What Copy puts on the clipboard for a row.
+@derive(std.Json)
+struct RowCopy { text: str, title: str }
+
+/// One row in Volant's list.
+@derive(std.Json)
+struct Item {
+    title: str,
+    @std.Json(omit_empty: true) subtitle: Option<str> = .None,
+    @std.Json(omit_empty: true) copy: Option<RowCopy> = .None,
+}
+
+/// The rows Volant draws.
+@derive(std.Json)
+struct Reply { items: Vec<Item> }
+
+/// The values a filter returned, then the message of the error that stopped it, if one did.
+struct Answer { values: Vec<str> = [], error: Option<str> = .None }
+
+/// The JSON reply for Volant's JSON request. It always has at least one row.
+pub fn respond(input: str) -> str {
+    let decoded: Option<Request> = try { std.json.decode<Request>(input)? }
+    let items = if decoded is .Some(request) { rows(request) } else { message(BAD_REQUEST, "") }
+    std.json.encode(Reply { items })
+}
+
+/// The rows for one request: the document's own values until a filter is typed, then the filter's.
+fn rows(request: Request) -> Vec<Item> {
+    let text = request.clipboard.clone() ?? ""
+    if text.trim().is_empty() { return message(NO_JSON, NO_JSON_DETAIL) }
+    let .Some(documents) = documents_in(text) else { return message(NOT_JSON, NO_JSON_DETAIL) }
+    let filter = request.query.trim().clone()
+    if filter.is_empty() { return overview(documents) }
+    if bjq.volant_refusal(filter) is .Some(why) { return message(BAD_FILTER, first_line(why)) }
+    let result = answer(filter, documents)
+    let items = listed(result.values)
+    if result.error is .Some(why) { items.push(Item { title: FILTER_FAILED.clone(), subtitle: .Some(first_line(why)) }) }
+    if items.is_empty() { return message(NO_VALUES, filter) }
+    items
+}
+
+/// The JSON documents in `text`: all of it as one, or else one per line, or `.None` if it isn't JSON.
+fn documents_in(text: str) -> Option<Vec<str>> {
+    let documents: Vec<str> = []
+    if is_json(text) { documents.push(text.clone()); return .Some(documents) }
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        if !is_json(line) { return .None }
+        documents.push(line.clone())
+    }
+    .Some(documents)
+}
+
+fn is_json(text: str) -> bool {
+    let read: Option<Vec<str>> = try { bjq.volant_values("empty", text)? }
+    read.is_some()
+}
+
+/// Runs `filter` on each document until it fails or gives one value more than fits. `limit` ends an
+/// endless filter, `try` keeps the values before an error, and the line break keeps a trailing `#`
+/// comment from hiding the parenthesis.
+fn answer(filter: str, documents: Vec<str>) -> Answer {
+    let whole = "limit(${MAXIMUM_ROWS + 1}; try ((${filter}\n) | {v: .}) catch {e: .})"
+    let answer = Answer {}
+    for document in documents {
+        let marked = try { bjq.volant_values(whole, document)? } catch { f => { answer.error = .Some(f.text()); return answer } }
+        for value in marked {
+            let inner = value[VALUE_MARK.len()..value.len() - 1].clone()
+            if value.starts_with(ERROR_MARK) { answer.error = .Some(plain(inner)); return answer }
+            answer.values.push(inner)
+            if answer.values.len() > MAXIMUM_ROWS { return answer }
+        }
+    }
+    answer
+}
+
+/// The top-level values, each with the path that selects it, as a starting point for a filter.
+fn overview(documents: Vec<str>) -> Vec<Item> {
+    let paths = answer("if type == \"object\" then keys_unsorted[] | if test(\"^[A-Za-z_][A-Za-z0-9_]*$\") then \".\" + . else \".[\" + tojson + \"]\" end elif type == \"array\" then range(length) | \".[\\(.)]\" else \".\" end", documents)
+    let values = answer("if type == \"object\" or type == \"array\" then .[] else . end", documents)
+    let items = listed(values.values)
+    for i in 0..items.len() {
+        if i < paths.values.len() { items[i].subtitle = .Some(plain(paths.values[i])) }
+    }
+    if items.is_empty() { return message("The JSON is empty", documents[0].trim()) }
+    items
+}
+
+/// A row for each value, at most `MAXIMUM_ROWS`, that copies the whole value.
+fn listed(values: Vec<str>) -> Vec<Item> {
+    let items: Vec<Item> = []
+    let budget = COPY_BUDGET
+    let total = if values.len() > MAXIMUM_ROWS { "more than ${MAXIMUM_ROWS}" } else { "${values.len()}" }
+    for i in 0..std.num.min(values.len(), MAXIMUM_ROWS) {
+        let text = plain(values[i])
+        let title = shortened(text)
+        let size = text.len()
+        let fits = size > 0 && size <= MAXIMUM_COPY && size <= budget
+        if fits { budget -= size }
+        let place = "${i + 1} of ${total}"
+        items.push(Item {
+            title: if title.is_empty() { "\"\"" } else { title },
+            subtitle: .Some(if fits { place } else { "${place}, too long to copy" }),
+            copy: if fits { .Some(RowCopy { text, title: "Copy Value" }) } else { .None },
+        })
+    }
+    items
+}
+
+/// A JSON string's own text, as `jq -r` prints it; any other value as it is.
+fn plain(value: str) -> str {
+    if !value.starts_with("\"") { return value.clone() }
+    let text: Option<str> = try { std.json.decode<str>(value)? }
+    text ?? value.clone()
+}
+
+/// `text` on one line, cut with an ellipsis where Volant would cut it.
+fn shortened(text: str) -> str {
+    let line = text.replace("\n", " ").replace("\t", " ").trim().clone()
+    let count: u64 = 0
+    let at: u64 = 0
+    for i in 0..line.len() {
+        if !line.is_char_boundary(i) { continue }
+        if count == MAXIMUM_TITLE - 1 { at = i }
+        count += 1
+    }
+    if count <= MAXIMUM_TITLE { line } else { "${line[0..at]}…" }
+}
+
+/// The first line of jq's explanation, without the note it adds about shell quoting.
+fn first_line(text: str) -> str {
+    let line = if text.lines().len() > 0 { text.lines()[0].clone() } else { "" }
+    line.replace(" (Unix shell quoting issues?) at <top-level>, line 1:", "").trim().clone()
+}
+
+/// A list holding one explanation.
+fn message(title: str, detail: str) -> Vec<Item> {
+    let items: Vec<Item> = []
+    items.push(Item { title: title.clone(), subtitle: if detail.is_empty() { .None } else { .Some(detail.clone()) } })
+    items
+}

@@ -1,0 +1,6 @@
+{
+  "summary": "Run jq filters on the JSON you copied, and see the results as you type.",
+  "publisher": "Mystic Coders",
+  "license": "MIT",
+  "notes": "Written in Blood. Works offline and reads no websites. It reads the clipboard's text, up to 64 KB, only when you run it, and never stores it. Return copies a result. Built on bjq, the jq in Blood's repository (MIT license)."
+}

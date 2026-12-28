@@ -1,0 +1,84 @@
+namespace jq
+
+@derive(std.Json)
+struct Sent { phase: str = "render", query: str, clipboard: Option<str> = .None, now: i64 = 1798000000 }
+
+/// The rows for a filter typed over copied text, through the same JSON Volant exchanges.
+fn asked(query: str, clipboard: str) -> Vec<Item> fails { std.json.Bad } {
+    let reply = respond(std.json.encode(Sent { query: query.clone(), clipboard: .Some(clipboard.clone()) }))
+    std.json.decode<Reply>(reply)?.items
+}
+
+const PEOPLE: str = "[{\"name\":\"Ada\",\"born\":1815},{\"name\":\"Grace\",\"born\":1906},{\"name\":\"Zoë\",\"born\":1990}]"
+
+test "a filter gives one row per value, with strings unquoted" {
+    let items = asked(".[] | select(.born > 1900) | .name", PEOPLE)?
+    assert items.len() == 2
+    assert items[0].title == "Grace" && items[1].title == "Zoë"
+    assert (items[0].subtitle ?? "") == "1 of 2"
+    let .Some(copy) = items[1].copy else { assert false; return }
+    assert copy.text == "Zoë"
+}
+
+test "builtins, grouping and regular expressions work" {
+    assert asked("map(.born) | add / length | floor", PEOPLE)?[0].title == "1903"
+    assert asked("group_by(.born > 1900) | map(length)", PEOPLE)?[0].title == "[1,2]"
+    assert asked("[.[].name | select(test(\"^[AG]\"))] | join(\"+\")", PEOPLE)?[0].title == "Ada+Grace"
+}
+
+test "no filter lists the top-level values with their paths" {
+    let items = asked("", "{\"a\":1,\"b-c\":\"two\"}")?
+    assert items.len() == 2
+    assert items[0].title == "1" && (items[0].subtitle ?? "") == ".a"
+    assert items[1].title == "two" && (items[1].subtitle ?? "") == ".[\"b-c\"]"
+    assert (asked(" ", PEOPLE)?[2].subtitle ?? "") == ".[2]"
+    assert asked("", "42")?[0].title == "42"
+}
+
+test "problems become one explaining row" {
+    assert asked(".", "")?[0].title == NO_JSON
+    assert asked(".", "hello there")?[0].title == NOT_JSON
+    let bad = asked(".[] | foo(", PEOPLE)?
+    assert bad.len() == 1 && bad[0].title == BAD_FILTER && (bad[0].subtitle ?? "").contains("syntax error")
+    assert asked("empty", PEOPLE)?[0].title == NO_VALUES
+    assert asked("", "{}")?[0].title == "The JSON is empty"
+    assert std.json.decode<Reply>(respond("nope"))?.items[0].title == BAD_REQUEST
+}
+
+test "values before an error are kept" {
+    let items = asked(".[] | if .born > 1900 then error(\"too late\") else .name end", PEOPLE)?
+    assert items.len() == 2 && items[0].title == "Ada" && items[1].title == FILTER_FAILED
+    assert (items[1].subtitle ?? "").contains("too late")
+}
+
+test "an endless filter stops, and a trailing comment is harmless" {
+    let items = asked("repeat(1) # forever", "null")?
+    assert items.len() == MAXIMUM_ROWS && (items[0].subtitle ?? "") == "1 of more than 100"
+}
+
+test "newline-delimited JSON is read as separate documents" {
+    let items = asked(".n", "{\"n\":1}\n{\"n\":2}\n")?
+    assert items.len() == 2 && items[1].title == "2"
+}
+
+test "long values are shortened in the title and copied whole" {
+    let items = asked("\"é\" * 400", "null")?
+    let shown: u64 = 0
+    for _ in items[0].title.chars() { shown += 1 }
+    assert shown == MAXIMUM_TITLE
+    let .Some(copy) = items[0].copy else { assert false; return }
+    assert copy.text.len() == 800
+}
+
+test "nothing outside the clipboard's text can be read" {
+    assert asked("$$ENV | length", "null")?[0].title == "0"
+    assert asked("input_filename", "null")?[0].title == "null"
+    assert asked("now", "null")?[0].title == "0"
+}
+
+test "functions can be defined, and runaway recursion is explained" {
+    assert asked("def double(f): f * 2; [.[].born | double(.)] | first", PEOPLE)?[0].title == "3630"
+    assert asked("def sum($$n): if $$n == 0 then 0 else $$n + sum($$n - 1) end; sum(40)", "null")?[0].title == "820"
+    let items = asked("def f: 1 + f; f", "null")?
+    assert items.len() == 1 && items[0].title == FILTER_FAILED
+}

@@ -1,0 +1,9 @@
+/// jq for Volant: runs jq filters on the JSON you copied. `bjq` is the jq in Blood's own repository;
+/// ../build.sh fetches it at a pinned commit and adds engine.blood to it.
+Package {
+    name: "jq"
+    version: "0.1.0"
+    entry: "jq.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "bjq", allow_ffi: true }]
+}
