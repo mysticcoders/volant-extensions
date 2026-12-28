@@ -9,6 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ "${1:-}" = --check ] && exit 0
 source ../tools/blood/toolchain.sh
+if [ -f package.lock ]; then "$BLOOD" pkg fetch; fi
 "$BLOOD" check
 "$BLOOD" test
 blood_module regextester.main regextester.wasm
