@@ -62,7 +62,7 @@ its usage policy asks; Return opens the place in Apple Maps and Command-Return o
 (search data © OpenStreetMap contributors, ODbL). Public Holidays lists holidays from today on, into
 next year once it is within 90 days; its preference picks the country (United States by default), and
 a two-letter code typed first, such as `holidays de`, shows another. Dates count from today in UTC,
-since modules have no time zone. Stack Overflow uses the Stack Exchange API without a key, which allows
+since it doesn't ask for the owner's UTC offset (the `local-time` permission, in Volant after 0.4.17). Stack Overflow uses the Stack Exchange API without a key, which allows
 300 searches a day from one network, and says when that runs out.
 
 Meteo Weather and Todoist need Volant 0.3.4 or later. Meteo Weather asks once to share your approximate
@@ -165,7 +165,7 @@ Extensions.
 ## Install
 
 In Volant versions with the extension catalog, open Settings → Extensions, turn on **Allow Community
-Extensions**, choose **Check Catalog**, then **Install**. Type the extension's keyword in the launcher;
+Extensions**, choose **Browse Extensions…**, then **Install**. Type the extension's keyword in the launcher;
 the first run lists the hosts it needs, and **Allow and Run** enables it.
 
 To install by hand instead:
@@ -181,7 +181,8 @@ Uninstalling an extension there also removes hosts no other extension needs.
 
 They are list extensions and never touch the network themselves. The Rust ones use Volant's ABI 1
 (`alloc` and `run` exports); the others use ABI 2, a restricted WASI command that reads the request
-on stdin and writes its reply to stdout. Either way, Volant runs the module twice:
+on stdin and writes its reply to stdout. An offline extension gets one `render` request. One with
+hosts runs at least twice:
 
 1. **Plan:** the module receives `{"phase":"plan","query":"…","now":…}` and returns
    `{"fetch":["https://…"]}`. Volant fetches each URL only if it is https and its host is listed in the
@@ -189,9 +190,10 @@ on stdin and writes its reply to stdout. Either way, Volant runs the module twic
 2. **Render:** the module receives the same request plus `"responses":[{"url","status","body"}]`
    and returns `{"items":[{"title","subtitle","url","secondaryURL","secondaryTitle"}]}`.
 
-A plan may return `items` instead, such as one row explaining an unusable query. Requests and
-replies are limited to 64 KiB, responses to 48 KB, and a module to 2 MiB with at most 16 MiB of
-memory. See Volant's [network extensions](https://github.com/mysticcoders/volant/blob/main/docs/network-extensions.md)
+A plan may return `items` instead, such as one row explaining an unusable query. A render may return
+another `{"fetch":[…],"state":"…"}` when it needs one answer before it can ask the next question, up to
+3 rounds of 4 URLs each. A request is at most 1 MiB, a reply 256 KiB, each response 512 KB, and a module
+2 MiB with at most 16 MiB of memory. See Volant's [network extensions](https://github.com/mysticcoders/volant/blob/main/docs/network-extensions.md)
 documentation for the full contract.
 
 [`kit/`](kit) is a small Rust crate with the ABI glue and typed versions of everything Volant sends
@@ -211,7 +213,7 @@ handler the way Volant does.
 ## Storage and row actions
 
 A manifest with `"storage": true` gets the JSON object it last saved as `"storage"` in every request,
-and any reply may include `"storage"` to replace it (at most 16 KB, an object nested at most 8 levels).
+and any reply may include `"storage"` to replace it (at most 256 KB, an object nested at most 8 levels).
 Rows may carry `"actions": [{"id","title"}]`, shown in their Actions menu, and `"onOpen": true`.
 Choosing an action runs the module with `{"phase":"action","action":…,"item":{…the row…},"storage":…}`,
 and opening a row with `onOpen` sends `{"phase":"opened","item":…}`; neither fetches. A reply of only
@@ -241,8 +243,8 @@ its impact.
 
 ## Preferences
 
-A list extension can declare settings the owner chooses in Volant's Settings › Extensions ›
-**Preferences…** (Volant 0.3.22 and later): up to 12 of `toggle`, `text`, `dropdown` and `number`.
+A list extension can declare settings the owner chooses on its **Settings…** page in Volant's
+Settings › Extensions (Volant 0.3.22 and later): up to 12 of `toggle`, `text`, `dropdown` and `number`.
 
 ```json
 "preferences": [
@@ -293,7 +295,8 @@ Javy) and Python (ABI 2, through MicroPython) take their pinned build scripts fr
 `wikipedia/`, renamed for the new folder. The templates live in [`templates/`](templates); the
 comments in each say where to go next, such as declaring `hosts` and returning URLs from `plan`.
 
-Run `./build.sh`, then copy the folder into Volant's Extensions folder to try it. The new folder has
+Run `./build.sh wordcount` to test and build only the new folder, then copy the folder into Volant's
+Extensions folder to try it. Each rebuild changes the module's hash, so Volant asks you to enable it again. The new folder has
 no `listing.json`, so it stays out of the published catalog until you add one. `tools/new-extension.py
 --self-test`, which CI runs, starts one extension per language in a scratch copy and runs its tests.
 
@@ -344,6 +347,7 @@ from the template, tests, builds and checks it, and rebuilds the extensions writ
 
 ```sh
 ./build.sh          # test and build every module, pin each sha256 in its manifest
+./build.sh hash     # test and build only the folders you name
 ./build.sh --check  # test and build Rust, test the rest, and check every committed module (CI)
 ```
 
