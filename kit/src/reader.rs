@@ -2,7 +2,7 @@
 //! hidden stories, hidden domains and stories already opened. Stories are identified by a short key,
 //! such as a Hacker News item ID or a Lobsters short ID, taken from the discussion link.
 //!
-//! Every list is capped so the saved object stays well under Volant's 16 KB limit; the oldest entries
+//! Every list is capped so the saved object stays well under Volant's 256 KB limit; the oldest entries
 //! go first. Rows get Pin or Unpin, Hide Story and Hide Stories from a domain, plus Show Hidden Stories
 //! once anything is hidden, and ask Volant to say when they are opened so they can show as read.
 use serde::{Deserialize, Serialize};

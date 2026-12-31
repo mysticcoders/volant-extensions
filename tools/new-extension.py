@@ -181,7 +181,7 @@ def main():
     parser.add_argument("--id", help="a reverse-DNS ID; com.example.FOLDER when omitted")
     arguments = parser.parse_args()
     target = create(ROOT, arguments.language, arguments.folder, arguments.name, arguments.id or "com.example." + arguments.folder)
-    print(f"Created {target.relative_to(ROOT)}/. Next: ./build.sh builds and pins it; copy the folder into Volant's "
+    print(f"Created {target.relative_to(ROOT)}/. Next: ./build.sh {arguments.folder} tests, builds and pins it; copy the folder into Volant's "
           "Extensions folder to try it. Add a listing.json only when it is ready for the catalog.")
 
 
