@@ -209,3 +209,47 @@ mod tests {
         assert_eq!(encode_query("rust & wasm"), "rust%20%26%20wasm");
     }
 }
+
+/// [`handle`] for a handler whose rows carry progress. A malformed request or a handler error becomes a
+/// single explaining row, as there. `#[inline]` keeps it out of modules that don't call it, so adding it
+/// changed no other extension's bytes.
+#[inline]
+pub fn handle_progress(input: &[u8], handler: fn(&Request) -> Result<ProgressReply, String>) -> String {
+    let is_object = input.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{');
+    let decoded = if is_object {
+        serde_json::from_slice::<Request>(input)
+            .map(|request| Request { raw: String::from_utf8_lossy(input).into_owned(), ..request }).map_err(|error| error.to_string())
+    } else {
+        Err(NOT_AN_OBJECT.to_string())
+    };
+    match decoded {
+        Ok(request) => handler(&request).map(|reply| reply.encode()).unwrap_or_else(|error| Reply::message(error).encode()),
+        Err(error) => Reply::message(format!("{NOT_UNDERSTOOD}: {error}")).encode(),
+    }
+}
+
+/// [`volant_extension!`] for a handler `fn(&Request) -> Result<ProgressReply, String>`, whose rows carry
+/// progress (see [`ProgressItem`]).
+#[macro_export]
+macro_rules! volant_progress_extension {
+    ($handler:path) => {
+        #[no_mangle]
+        pub extern "C" fn alloc(len: usize) -> *mut u8 {
+            let mut buffer = vec![0u8; len.max(1)].into_boxed_slice();
+            let ptr = buffer.as_mut_ptr();
+            std::mem::forget(buffer);
+            ptr
+        }
+
+        #[no_mangle]
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
+        pub extern "C" fn run(ptr: *const u8, len: usize) -> *const u8 {
+            let input = unsafe { std::slice::from_raw_parts(ptr, len) };
+            let output = $crate::handle_progress(input, $handler);
+            let mut record = Vec::with_capacity(4 + output.len());
+            record.extend_from_slice(&(output.len() as u32).to_le_bytes());
+            record.extend_from_slice(output.as_bytes());
+            Box::leak(record.into_boxed_slice()).as_ptr()
+        }
+    };
+}
